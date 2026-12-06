@@ -561,3 +561,116 @@ test.each([
   await act(async () => {});
   expect(posts(calls).length).toBe(shells);
 });
+
+// Instant switch, pending guard and cancel.
+const tabsStore = (open: Array<[string, string | null]>, active: number) =>
+  localStorage.setItem('code-terminal:tabs', JSON.stringify({ open: open.map(([project, worktree]) => ({ project, worktree })), active }));
+// The first listing answers at once; later ones wait for `release()`.
+function gatedListings(list: unknown[], opts: { gateFirst?: boolean } = {}) {
+  const gates: Array<() => void> = [];
+  let n = 0;
+  const projects = () => {
+    const i = n++;
+    if (i === 0 && !opts.gateFirst) return list;
+    return new Promise<unknown[]>((r) => { gates.push(() => r(list)); });
+  };
+  return { projects, release: () => act(async () => { gates.forEach((g) => g()); }) };
+}
+
+// Invariant: while a not-yet-open target is validated, no pane of the previous tab is mounted (none can hold focus or input).
+test('menu: a not-open target shows Opening… in place of the old tab\'s panes until the listing returns', async () => {
+  const g = gatedListings([project('alpha', ['feat'])]);
+  host({ projects: g.projects, layouts: { 'api/layouts/alpha': p1 } });
+  at('?project=alpha');
+  render(<App />);
+  await screen.findByRole('region', { name: 'pane p1' });
+  navigate('?ccProject=alpha&ccWorktree=feat');
+  expect(screen.getByRole('status').textContent).toContain('Opening alpha/feat…');
+  expect(screen.queryByRole('region', { name: 'pane p1' })).toBeNull();
+  await g.release();
+  await waitFor(() => expect(selected('alpha/feat')).toBe(true));
+  expect(screen.queryByText(/Opening/)).toBeNull();
+});
+
+// Invariant: a fresh frame never paints the restored tab over a menu target.
+test('menu: a fresh frame with a not-open target never mounts the restored tab\'s panes', async () => {
+  tabsStore([['alpha', null]], 0);
+  const g = gatedListings([project('alpha', ['feat'])], { gateFirst: true });
+  const calls = host({ projects: g.projects, layouts: { 'api/layouts/alpha': p1 } });
+  at('?ccProject=alpha&ccWorktree=feat');
+  render(<App />);
+  expect(screen.queryByRole('region', { name: 'pane p1' })).toBeNull();
+  expect(screen.getByRole('status').textContent).toContain('Opening alpha/feat…');
+  await g.release();
+  await waitFor(() => expect(posts(calls).length).toBe(1));
+  await waitFor(() => expect(selected('alpha/feat')).toBe(true));
+  expect(screen.queryByRole('region', { name: 'pane p1' })).toBeNull();
+  expect(await screen.findAllByRole('region')).toHaveLength(1);
+});
+
+// Invariant: a user tab action cancels a pending menu target at once, and the late listing never opens it or alerts.
+test.each([
+  ['a tab click', () => fireEvent.click(screen.getByRole('tab', { name: 'alpha/feat' }))],
+  ['Ctrl+2', () => fireEvent.keyDown(window, { key: '2', ctrlKey: true })],
+])('menu: %s cancels a pending target', async (_n, act_) => {
+  tabsStore([['alpha', null], ['alpha', 'feat']], 0);
+  const g = gatedListings([project('alpha', ['feat', 'new'])]);
+  const calls = host({ projects: g.projects, layouts: { 'api/layouts/alpha': p1, 'api/layouts/alpha?worktree=feat': p2 } });
+  at('?project=alpha');
+  render(<App />);
+  await screen.findByRole('region', { name: 'pane p1' });
+  navigate('?ccProject=alpha&ccWorktree=new');
+  expect(screen.getByRole('status').textContent).toContain('Opening alpha/new…');
+  act_();
+  expect(await screen.findByRole('region', { name: 'pane p2' })).toBeTruthy();
+  expect(screen.queryByText(/Opening/)).toBeNull();
+  await g.release();
+  expect(screen.queryByRole('tab', { name: 'alpha/new' })).toBeNull();
+  expect(selected('alpha/feat')).toBe(true);
+  expect(posts(calls)).toEqual([]);
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+// Invariant: an open target activates without waiting on the listing.
+test('menu: an open target is selected and its panes shown before the listing returns', async () => {
+  tabsStore([['alpha', null], ['alpha', 'feat']], 0);
+  const g = gatedListings([project('alpha', ['feat'])]);
+  host({ projects: g.projects, layouts: { 'api/layouts/alpha': p1, 'api/layouts/alpha?worktree=feat': p2 } });
+  at('?project=alpha');
+  render(<App />);
+  await screen.findByRole('region', { name: 'pane p1' });
+  navigate('?ccProject=alpha&ccWorktree=feat');
+  expect(selected('alpha/feat')).toBe(true);
+  expect(await screen.findByRole('region', { name: 'pane p2' })).toBeTruthy();
+  expect(screen.queryByText(/Opening/)).toBeNull();
+  await g.release();
+});
+
+// Invariant: the gone banner and alert cover a stale instant switch.
+test('menu: an open tab the fresh listing no longer has is selected at once, then flagged gone and alerted', async () => {
+  tabsStore([['alpha', null], ['alpha', 'old']], 0);
+  host({ projects: () => [project('alpha', [])], layouts: { 'api/layouts/alpha': p1 } });
+  at('?project=alpha');
+  render(<App />);
+  await screen.findByRole('region', { name: 'pane p1' });
+  navigate('?ccProject=alpha&ccWorktree=old');
+  expect(selected('alpha/old')).toBe(true);
+  expect((await screen.findByRole('alert')).textContent).toContain('old');
+  expect(screen.getByText(/no longer exists in code-conductor/)).toBeTruthy();
+});
+
+// Invariant: a checkout never gets a second first shell while its first is starting.
+test('a checkout\'s New shell is disabled while its first shell is being created, and makes one shell', async () => {
+  let release!: () => void;
+  const calls = host({ create: () => new Promise<string>((r) => { release = () => r(NEW); }) });
+  at('?ccProject=alpha&ccWorktree=feat');
+  render(<App />);
+  await waitFor(() => expect(posts(calls).length).toBe(1));
+  await waitFor(() => expect((screen.getByRole('button', { name: 'New shell' }) as HTMLButtonElement).disabled).toBe(true));
+  fireEvent.click(screen.getByRole('button', { name: 'New shell' }));
+  await act(async () => {});
+  expect(posts(calls).length).toBe(1);
+  await act(async () => { release(); });
+  expect(await screen.findAllByRole('region')).toHaveLength(1);
+  expect(posts(calls).length).toBe(1);
+});

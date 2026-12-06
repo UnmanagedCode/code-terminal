@@ -16,7 +16,7 @@ export async function run({ page, scratch, shot }) {
   async function openTerminal(row, trigger) {
     await row.hover();
     await row.getByRole('button', { name: trigger, exact: true }).click();
-    await page.getByRole('group', { name: 'Code Terminal' }).getByRole('menuitem', { name: 'Open terminal' }).click();
+    await page.getByRole('menuitem', { name: /^Open terminal/ }).click();
     return page.frameLocator('iframe[data-plugin-frame]');
   }
   const projectRow = page.locator('[data-project-row="menu-demo"]');
@@ -50,12 +50,49 @@ export async function run({ page, scratch, shot }) {
   assert.equal((await frame.getByRole('tab').allInnerTexts()).length, 2);
   assert.equal(await panes(frame).count(), shells);
 
+  // While the page's fresh listing is held: an open tab switches at once, a not-open checkout shows
+  // "Opening…" with no pane (so typing reaches no shell), and picking a tab cancels the request.
+  let release;
+  const held = new Promise((r) => { release = r; });
+  await page.route('**/plugins/code-terminal/api/projects', async (route) => { await held; await route.continue(); });
+  await openTerminal(projectRow, 'Project menu');
+  await until(async () => (await activeTab(frame).innerText().catch(() => '')) === 'menu-demo', 'the open tab to switch before the listing');
+  await shot('menu-3-instant.png');
+
+  const wt2 = await createWorktree(scratch, 'menu-demo', 'feat2');
+  const label2 = `menu-demo/${wt2.name}`;
+  const worktreeRow2 = page.locator(`[data-worktree-row="${wt2.name}"]`);
+  await worktreeRow2.waitFor();
+  await openTerminal(worktreeRow2, 'Worktree menu');
+  await frame.getByRole('status').filter({ hasText: `Opening ${label2}…` }).waitFor();
+  assert.equal(await panes(frame).count(), 0);
+  await shot('menu-4-pending.png');
+
+  await frame.getByRole('tab', { name: label, exact: true }).click();
+  await waitRunning(panes(frame).first());
+  assert.equal(await frame.getByRole('status').count(), 0);
+  await shot('menu-5-cancelled.png');
+  const listed = page.waitForResponse((r) => r.url().includes('/plugins/code-terminal/api/projects'));
+  release();
+  await listed;
+  await page.unroute('**/plugins/code-terminal/api/projects');
+  await frame.getByRole('tab').first().waitFor();
+  assert.deepEqual(await frame.getByRole('tab').allInnerTexts(), [label, 'menu-demo']);
+  assert.equal(await page.getByRole('alert').count(), 0);
+
+  // Not held: the new worktree opens with one running shell.
+  await openTerminal(worktreeRow2, 'Worktree menu');
+  await until(async () => (await activeTab(frame).innerText().catch(() => '')) === label2, `the ${label2} tab to be active`);
+  await waitRunning(panes(frame).first());
+  assert.equal(await panes(frame).count(), 1);
+  await shot('menu-6-opened.png');
+
   // An unknown, markup-bearing name is text in an alert; the stored tabs stay.
   await page.goto(`${scratch.pluginBase}?ccProject=${encodeURIComponent('<b>nope</b>')}`);
   const alert = page.getByRole('alert');
   await alert.waitFor();
   assert.ok((await alert.innerText()).includes('<b>nope</b>'));
   assert.equal(await page.locator('.alert b').count(), 0);
-  assert.deepEqual(await page.getByRole('tab').allInnerTexts(), [label, 'menu-demo']);
-  await shot('menu-3-invalid.png');
+  assert.deepEqual(await page.getByRole('tab').allInnerTexts(), [label, 'menu-demo', label2]);
+  await shot('menu-7-invalid.png');
 }
