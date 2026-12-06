@@ -29,6 +29,10 @@
   - a checkout with no saved layout gets one shell; one with a layout shows it and gets no new shell;
   - when the project's System cannot run terminals, the tab opens with no shell and shows cc's reason.
 - An already-open page retargets in place: the frame is not reloaded.
+- An already-open checkout's tab is selected immediately; the fresh list check runs behind it. Once that check shows cc no longer lists the checkout, the gone banner and the alert appear.
+- A checkout that is not open shows `Opening <label>…` in place of the layout until the check finishes. The previous tab's panes are not shown, so typing cannot reach them. A freshly loaded frame starts this way.
+- Selecting a tab (click or Ctrl/⌘+digit), picking from the picker, or closing a tab from the tab bar while `Opening…` is shown cancels the request: that tab shows at once, and the menu's checkout is not opened later and raises no alert. Browser Back/Forward does not cancel.
+- A late check never pulls you away from a tab you chose.
 - The name cc sends is checked against a freshly fetched project list first. An unknown project or worktree, a missing project, or a failed fetch shows the alert (the name as plain text) and leaves the open tabs and the active tab as they were; nothing is requested for it.
 
 ## Checkout picker
@@ -44,7 +48,7 @@
 ## Workspace
 
 - No tab open: "No checkout open." and **Open a checkout**.
-- Empty layout: "No shells in <label> yet." and **New shell** — disabled with cc's reason when the System has no pty.
+- Empty layout: "No shells in <label> yet." and **New shell** — disabled with cc's reason when the System has no pty, and while the checkout's first shell is being created.
 - Layouts persist per checkout on the backend, so the arrangement survives a reload or another browser. A change still waiting to be saved (a closed pane, a dragged divider) is sent when the page is hidden or reloaded.
 - Inactive tabs are unmounted: switching back reattaches each pane and replays its screen.
 

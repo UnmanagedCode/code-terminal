@@ -31,6 +31,9 @@ export function App() {
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [focused, setFocused] = useState<Record<string, string | null>>({});
   const focusedRef = useRef(focused);
+  // Checkouts whose first shell is being created, so the empty state cannot start a second.
+  const [starting, setStarting] = useState<ReadonlySet<string>>(() => new Set());
+  const startingRef = useRef(starting);
 
   const report = useCallback((e: unknown) => setNotice(e instanceof Error ? e.message : String(e)), []);
   const { tabs, ref: tabsRef, dispatch, active } = useTabs();
@@ -58,6 +61,13 @@ export function App() {
     setFocused(focusedRef.current);
   }, []);
 
+  const markStarting = useCallback((key: string, on: boolean) => {
+    const next = new Set(startingRef.current);
+    if (on) next.add(key); else next.delete(key);
+    startingRef.current = next;
+    setStarting(next);
+  }, []);
+
   // The active checkout's layout is loaded, and a pane of it focused.
   const activeKey = active ? checkoutKey(active) : null;
   useEffect(() => {
@@ -70,7 +80,6 @@ export function App() {
 
   const activate = useCallback((index: number) => dispatch({ type: 'activateIndex', index }), [dispatch]);
   const tabCount = useCallback(() => tabsRef.current.open.length, [tabsRef]);
-  useTabShortcuts(tabCount, activate);
 
   // Puts `pane` next to the focused pane of `c` (or as its only pane), and focuses it.
   const place = useCallback(async (c: Checkout, pane: Pane) => {
@@ -89,14 +98,18 @@ export function App() {
     return null;
   }, [isOpen, report]);
 
+  // The only first-shell path; a second call for the same checkout is ignored until the first settles.
   const newShell = useCallback(async (c: Checkout) => {
+    const key = checkoutKey(c);
+    if (startingRef.current.has(key)) return;
+    markStarting(key, true);
     try {
       const id = await createIn(c);
       if (id === null) return;
       await place(c, newPane(id));
       refreshSessions();
-    } catch (e) { report(e); }
-  }, [createIn, place, refreshSessions, report]);
+    } catch (e) { report(e); } finally { markStarting(key, false); }
+  }, [createIn, place, refreshSessions, report, markStarting]);
 
   const splitPane = useCallback(async (c: Checkout, pane: Pane, dir: SplitDir) => {
     try {
@@ -167,9 +180,6 @@ export function App() {
     else setConfirm({ checkouts: cs, running });
   }, [closeCheckouts, isKilled]);
 
-  const closeTab = (index: number) => { const c = tabs.open[index]; if (c) void requestClose([c]); };
-  const closeOthers = (index: number) => { void requestClose(tabs.open.filter((_, i) => i !== index)); };
-
   // `list` is the listing to judge availability by; the menu passes a fresher one than the closure's.
   const pick = useCallback(async (c: Checkout, list: ProjectInfo[] | null = projects) => {
     dispatch({ type: 'open', checkout: c });
@@ -185,13 +195,26 @@ export function App() {
     setProjects(list);
     setProjectsError(null);
   }, []);
-  useMenuTarget({
+  const { pending, cancel: cancelMenu } = useMenuTarget({
     active: () => tabsRef.current.open[tabsRef.current.active] ?? null,
+    activateOpen: (c) => {
+      const index = tabsRef.current.open.findIndex((t) => sameCheckout(t, c));
+      if (index === -1) return false;
+      dispatch({ type: 'activateIndex', index });
+      return true;
+    },
     refresh: api.listProjects,
     commit: commitProjects,
     open: (c, list) => void pick(c, list),
     report: (m) => setNotice(m),
   });
+
+  const closeTab = (index: number) => { cancelMenu(); const c = tabs.open[index]; if (c) void requestClose([c]); };
+  const closeOthers = (index: number) => { cancelMenu(); void requestClose(tabs.open.filter((_, i) => i !== index)); };
+
+  // An explicit tab action drops a pending menu target; the menu's own switches never do.
+  const userActivate = useCallback((index: number) => { cancelMenu(); activate(index); }, [cancelMenu, activate]);
+  useTabShortcuts(tabCount, userActivate);
 
   const openPicker = () => { setPickerOpen(true); void loadProjects(false); };
 
@@ -221,7 +244,7 @@ export function App() {
     <div className="app">
       <TabBar tabs={tabs.open} active={tabs.active} onError={report}
         goneReason={(c) => goneReason(checkoutPresence(projects, c))}
-        onActivate={activate} onClose={closeTab} onCloseOthers={closeOthers} onOpenPicker={openPicker} />
+        onActivate={userActivate} onClose={closeTab} onCloseOthers={closeOthers} onOpenPicker={openPicker} />
       <main className="workspace">
         {notice && (
           <div className="alert" role="alert">
@@ -229,32 +252,37 @@ export function App() {
             <button type="button" className="icon-button" aria-label="Dismiss" onClick={() => setNotice(null)}>×</button>
           </div>
         )}
-        {!active && (
+        {pending && (
+          <div className="empty" role="status">
+            <p>Opening {checkoutLabel(pending)}…</p>
+          </div>
+        )}
+        {!pending && !active && (
           <div className="empty">
             <p>No checkout open.</p>
             <button type="button" className="button button-default" onClick={openPicker}>Open a checkout</button>
           </div>
         )}
-        {active && gone && (
+        {!pending && active && gone && (
           <div className="banner" role="status">
             <span>{checkoutLabel(active)} no longer exists in code-conductor ({gone}). Its shells keep running until you close this tab.</span>
             <button type="button" className="button button-outline" onClick={() => closeTab(tabs.active)}>Close tab</button>
           </div>
         )}
-        {active && hidden.length > 0 && (
+        {!pending && active && hidden.length > 0 && (
           <div className="banner" role="status">
             <span>{hidden.length} {hidden.length === 1 ? 'shell' : 'shells'} in this checkout {hidden.length === 1 ? 'is' : 'are'} not in this layout.</span>
             <button type="button" className="button button-outline" onClick={() => void showHidden(active, hidden)}>Show</button>
           </div>
         )}
-        {active && tree === null && hidden.length === 0 && (
+        {!pending && active && tree === null && hidden.length === 0 && (
           <div className="empty">
             <p>No shells in {checkoutLabel(active)} yet.</p>
-            <button type="button" className="button button-default" disabled={unavailable} onClick={() => void newShell(active)}>New shell</button>
+            <button type="button" className="button button-default" disabled={unavailable || starting.has(activeKey!)} onClick={() => void newShell(active)}>New shell</button>
             {note && <p className="empty-note">{note}</p>}
           </div>
         )}
-        {active && tree && (
+        {!pending && active && tree && (
           <SplitView
             key={activeKey}
             tree={tree}
@@ -275,7 +303,7 @@ export function App() {
         )}
       </main>
       <CheckoutPicker open={pickerOpen} projects={projects} error={projectsError} sessions={sessions}
-        onRetry={() => void loadProjects(false)} onOpen={(c) => void pick(c)} onClose={() => setPickerOpen(false)} />
+        onRetry={() => void loadProjects(false)} onOpen={(c) => { cancelMenu(); void pick(c); }} onClose={() => setPickerOpen(false)} />
       {confirm && (
         <ConfirmDialog
           title={confirmLabel(confirm.checkouts)}
