@@ -9,7 +9,9 @@
   },
   "frontend": {
     "path": "/",
-    "navLabel": "Code Terminal"
+    "navLabel": "Terminal",
+    "category": "Project",
+    "icon": "square-terminal"
   },
   "menuItems": [
     { "label": "Open terminal", "scope": "project", "path": "/" },
