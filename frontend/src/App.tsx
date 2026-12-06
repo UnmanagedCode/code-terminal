@@ -180,9 +180,6 @@ export function App() {
     else setConfirm({ checkouts: cs, running });
   }, [closeCheckouts, isKilled]);
 
-  const closeTab = (index: number) => { cancelMenu(); const c = tabs.open[index]; if (c) void requestClose([c]); };
-  const closeOthers = (index: number) => { cancelMenu(); void requestClose(tabs.open.filter((_, i) => i !== index)); };
-
   // `list` is the listing to judge availability by; the menu passes a fresher one than the closure's.
   const pick = useCallback(async (c: Checkout, list: ProjectInfo[] | null = projects) => {
     dispatch({ type: 'open', checkout: c });
@@ -211,6 +208,9 @@ export function App() {
     open: (c, list) => void pick(c, list),
     report: (m) => setNotice(m),
   });
+
+  const closeTab = (index: number) => { cancelMenu(); const c = tabs.open[index]; if (c) void requestClose([c]); };
+  const closeOthers = (index: number) => { cancelMenu(); void requestClose(tabs.open.filter((_, i) => i !== index)); };
 
   // An explicit tab action drops a pending menu target; the menu's own switches never do.
   const userActivate = useCallback((index: number) => { cancelMenu(); activate(index); }, [cancelMenu, activate]);

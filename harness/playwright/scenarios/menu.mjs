@@ -78,7 +78,7 @@ export async function run({ page, scratch, shot }) {
   await page.unroute('**/plugins/code-terminal/api/projects');
   await frame.getByRole('tab').first().waitFor();
   assert.deepEqual(await frame.getByRole('tab').allInnerTexts(), [label, 'menu-demo']);
-  assert.equal(await page.getByRole('alert').count(), 0);
+  assert.equal(await frame.getByRole('alert').count(), 0);
 
   // Not held: the new worktree opens with one running shell.
   await openTerminal(worktreeRow2, 'Worktree menu');

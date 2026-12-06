@@ -29,7 +29,7 @@
   - a checkout with no saved layout gets one shell; one with a layout shows it and gets no new shell;
   - when the project's System cannot run terminals, the tab opens with no shell and shows cc's reason.
 - An already-open page retargets in place: the frame is not reloaded.
-- An already-open checkout's tab is selected immediately; the fresh list check runs behind it, and one cc no longer lists shows the gone banner and the alert.
+- An already-open checkout's tab is selected immediately; the fresh list check runs behind it. Once that check shows cc no longer lists the checkout, the gone banner and the alert appear.
 - A checkout that is not open shows `Opening <label>…` in place of the layout until the check finishes. The previous tab's panes are not shown, so typing cannot reach them. A freshly loaded frame starts this way.
 - Selecting a tab (click or Ctrl/⌘+digit), picking from the picker, or closing a tab from the tab bar while `Opening…` is shown cancels the request: that tab shows at once, and the menu's checkout is not opened later and raises no alert. Browser Back/Forward does not cancel.
 - A late check never pulls you away from a tab you chose.

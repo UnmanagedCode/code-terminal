@@ -600,6 +600,10 @@ test('menu: a fresh frame with a not-open target never mounts the restored tab\'
   at('?ccProject=alpha&ccWorktree=feat');
   render(<App />);
   expect(screen.queryByRole('region', { name: 'pane p1' })).toBeNull();
+  // The restored tab's layout resolves while the listing is still gated: its pane must stay unmounted.
+  await waitFor(() => expect(calls.some((c) => c.url === 'api/layouts/alpha')).toBe(true));
+  await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+  expect(screen.queryByRole('region', { name: 'pane p1' })).toBeNull();
   expect(screen.getByRole('status').textContent).toContain('Opening alpha/feat…');
   await g.release();
   await waitFor(() => expect(posts(calls).length).toBe(1));
@@ -673,4 +677,83 @@ test('a checkout\'s New shell is disabled while its first shell is being created
   await act(async () => { release(); });
   expect(await screen.findAllByRole('region')).toHaveLength(1);
   expect(posts(calls).length).toBe(1);
+});
+
+// Invariant: a second first-shell request (here a menu target, through pick/newShell) for a checkout whose first shell is still
+// being created makes no second session.
+test('menu: re-targeting a checkout whose first shell is still being created makes no second session', async () => {
+  let release!: () => void;
+  const calls = host({ create: () => new Promise<string>((r) => { release = () => r(NEW); }) });
+  at('?ccProject=alpha&ccWorktree=feat');
+  render(<App />);
+  await waitFor(() => expect(posts(calls).length).toBe(1));
+  const listed = () => calls.filter((c) => c.url === 'api/projects').length;
+  const before = listed();
+  navigate('?ccProject=alpha&ccWorktree=feat');
+  await waitFor(() => expect(listed()).toBe(before + 1));
+  await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+  expect(posts(calls).length).toBe(1);
+  await act(async () => { release(); });
+  expect(await screen.findAllByRole('region')).toHaveLength(1);
+  expect(posts(calls).length).toBe(1);
+});
+
+// Invariant: the in-progress mark clears when first-shell creation fails, so the checkout can start a shell again.
+test('a failed first shell lets the checkout start one again', async () => {
+  let n = 0;
+  const calls = host({ create: async () => { if (n++ === 0) throw new Error('no pty'); return NEW; } });
+  tabsStore([['alpha', null]], 0);
+  at('?project=alpha');
+  render(<App />);
+  fireEvent.click(await screen.findByRole('button', { name: 'New shell' }));
+  await screen.findByRole('alert');
+  await waitFor(() => expect((screen.getByRole('button', { name: 'New shell' }) as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(screen.getByRole('button', { name: 'New shell' }));
+  await waitFor(() => expect(posts(calls).length).toBe(2));
+  expect(await screen.findAllByRole('region')).toHaveLength(1);
+});
+
+// Invariant: a user action on the tab bar or picker cancels a pending menu target; the late listing never opens it or alerts.
+async function pendingOnAlpha() {
+  tabsStore([['alpha', null], ['alpha', 'other']], 0);
+  const g = gatedListings([project('alpha', ['feat', 'other'])]);
+  const calls = host({ projects: g.projects, layouts: { 'api/layouts/alpha': p1, 'api/layouts/alpha?worktree=other': p2 } });
+  at('?project=alpha');
+  render(<App />);
+  await screen.findByRole('region', { name: 'pane p1' });
+  navigate('?ccProject=alpha&ccWorktree=feat');
+  expect(screen.getByRole('status').textContent).toContain('Opening alpha/feat…');
+  return { g, calls };
+}
+const settledCancelled = async (g: { release(): Promise<void> }, calls: Call[]) => {
+  await g.release();
+  expect(screen.queryByRole('tab', { name: 'alpha/feat' })).toBeNull();
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(posts(calls)).toEqual([]);
+};
+
+test('menu: picking a checkout in the picker cancels a pending target', async () => {
+  const { g, calls } = await pendingOnAlpha();
+  fireEvent.click(screen.getByRole('button', { name: 'Open checkout' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Show checkouts of alpha' }));
+  fireEvent.click(within(screen.getByRole('list', { name: 'Checkouts of alpha' })).getByRole('button', { name: /other/ }));
+  expect(await screen.findByRole('region', { name: 'pane p2' })).toBeTruthy();
+  expect(screen.queryByText(/Opening/)).toBeNull();
+  expect(selected('alpha/other')).toBe(true);
+  await settledCancelled(g, calls);
+});
+
+test.each([
+  ['the × button', () => fireEvent.click(screen.getByRole('button', { name: 'Close alpha/other' }))],
+  ['Close others', () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for alpha' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Close others' }));
+  }],
+])('menu: closing a tab with %s cancels a pending target', async (_n, close) => {
+  const { g, calls } = await pendingOnAlpha();
+  close();
+  expect(screen.queryByText(/Opening/)).toBeNull();
+  expect(await screen.findByRole('region', { name: 'pane p1' })).toBeTruthy();
+  await waitFor(() => expect(screen.queryByRole('tab', { name: 'alpha/other' })).toBeNull());
+  await settledCancelled(g, calls);
 });

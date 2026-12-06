@@ -31,13 +31,16 @@ export type MenuTargetState = {
 // A target whose tab is already open is activated at once; the fresh listing then validates it.
 // Any other target is `pending` until that listing decides, and `pending` is seeded in the
 // first render, so a fresh frame never paints the restored tab. A late listing never pulls the
-// user away from a tab they moved to.
+// user away from a tab they moved to. The user's own tab actions cancel a pending target (via `cancel`).
 export function useMenuTarget(o: Options): MenuTargetState {
   const [initial] = useState(() => readMenuTarget());
   const opts = useRef(o);
   opts.current = o;
   const latest = useRef(0);
   const cancelled = useRef(-1);
+  // The mount effect has consumed the first-render target; a cancel before that cancels it.
+  const consumed = useRef(false);
+  const cancelledEarly = useRef(false);
   const [pending, setPending] = useState<Checkout | null>(() => (initial?.project ? { project: initial.project, worktree: initial.worktree } : null));
   const pendingRef = useRef(pending);
   const setPend = useCallback((v: Checkout | null) => {
@@ -47,7 +50,8 @@ export function useMenuTarget(o: Options): MenuTargetState {
 
   const cancel = useCallback(() => {
     if (!pendingRef.current) return;
-    cancelled.current = latest.current;
+    if (consumed.current) cancelled.current = latest.current;
+    else cancelledEarly.current = true;
     setPend(null);
   }, [setPend]);
 
@@ -58,7 +62,12 @@ export function useMenuTarget(o: Options): MenuTargetState {
       replaceRoute(opts.current.active());
       const seq = ++latest.current;
       let instant = false;
-      if (t.project === null) setPend(null);
+      consumed.current = true;
+      if (cancelledEarly.current) {
+        cancelledEarly.current = false;
+        cancelled.current = seq;
+        setPend(null);
+      } else if (t.project === null) setPend(null);
       else {
         const c = { project: t.project, worktree: t.worktree };
         instant = opts.current.activateOpen(c);

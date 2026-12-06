@@ -1,3 +1,4 @@
+import { useLayoutEffect } from 'react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { act, cleanup, render } from '@testing-library/react';
 import type { ProjectInfo } from '../api';
@@ -21,7 +22,7 @@ const navigate = (search: string) => act(() => {
 
 type Deferred = { resolve(l: ProjectInfo[]): void; reject(e: Error): void };
 
-function setup(o: { open?: Checkout[]; active?: Checkout | null } = {}) {
+function setup(o: { open?: Checkout[]; active?: Checkout | null; cancelBeforeMount?: boolean } = {}) {
   const deferred: Deferred[] = [];
   const renders: Array<Checkout | null> = [];
   let cancel = () => {};
@@ -38,6 +39,8 @@ function setup(o: { open?: Checkout[]; active?: Checkout | null } = {}) {
     const s = useMenuTarget(opts);
     renders.push(s.pending);
     cancel = s.cancel;
+    // A layout effect runs before the hook's own mount effect consumes the first-render target.
+    useLayoutEffect(() => { if (o.cancelBeforeMount) s.cancel(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
     return null;
   }
   return {
@@ -199,4 +202,20 @@ test('a worktree without a project is never pending and is reported', async () =
   expect(t.opts.activateOpen).not.toHaveBeenCalled();
   await t.resolve(0);
   expect(t.opts.report).toHaveBeenCalledTimes(1);
+});
+
+// Invariant: a cancel before the mount effect consumes the first-render target cancels that target (listing committed, no open, no report).
+test.each([
+  ['not open', []],
+  ['open', [feat]],
+])('cancel() before the first consume cancels a fresh frame\'s %s target', async (_n, open) => {
+  history.replaceState(null, '', '?ccProject=alpha&ccWorktree=feat');
+  const t = setup({ open, cancelBeforeMount: true });
+  t.mount();
+  expect(t.pending()).toBeNull();
+  await t.resolve(0);
+  expect(t.opts.commit).toHaveBeenCalledWith(listing);
+  expect(t.opts.open).not.toHaveBeenCalled();
+  expect(t.opts.report).not.toHaveBeenCalled();
+  expect(t.pending()).toBeNull();
 });
