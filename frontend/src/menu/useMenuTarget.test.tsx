@@ -204,18 +204,44 @@ test('a worktree without a project is never pending and is reported', async () =
   expect(t.opts.report).toHaveBeenCalledTimes(1);
 });
 
-// Invariant: a cancel before the mount effect consumes the first-render target cancels that target (listing committed, no open, no report).
+// Invariant: a cancel before the mount effect consumes the first-render target cancels that target: it is never
+// activated (even when its tab is open and `active` would let the late open through), never opened, never reported;
+// its listing is still committed.
 test.each([
-  ['not open', []],
+  ['not open', [] as Checkout[]],
   ['open', [feat]],
 ])('cancel() before the first consume cancels a fresh frame\'s %s target', async (_n, open) => {
   history.replaceState(null, '', '?ccProject=alpha&ccWorktree=feat');
-  const t = setup({ open, cancelBeforeMount: true });
+  const t = setup({ open, active: feat, cancelBeforeMount: true });
   t.mount();
   expect(t.pending()).toBeNull();
   await t.resolve(0);
+  expect(t.opts.activateOpen).not.toHaveBeenCalled();
   expect(t.opts.commit).toHaveBeenCalledWith(listing);
   expect(t.opts.open).not.toHaveBeenCalled();
   expect(t.opts.report).not.toHaveBeenCalled();
   expect(t.pending()).toBeNull();
+});
+
+// Invariant: an early cancel affects only the initial target; later menu targets proceed normally.
+test('after an early cancel, a later not-open target pends and opens', async () => {
+  history.replaceState(null, '', '?ccProject=alpha&ccWorktree=feat');
+  const t = setup({ cancelBeforeMount: true });
+  t.mount();
+  navigate('?ccProject=alpha&ccWorktree=other');
+  expect(t.pending()).toEqual(other);
+  await t.resolve(1);
+  expect(t.opts.open).toHaveBeenCalledWith(other, listing);
+  expect(t.pending()).toBeNull();
+});
+
+test('after an early cancel, a later open target is activated and opened', async () => {
+  history.replaceState(null, '', '?ccProject=alpha&ccWorktree=feat');
+  const t = setup({ open: [other], active: other, cancelBeforeMount: true });
+  t.mount();
+  navigate('?ccProject=alpha&ccWorktree=other');
+  expect(t.opts.activateOpen).toHaveBeenCalledWith(other);
+  expect(t.pending()).toBeNull();
+  await t.resolve(1);
+  expect(t.opts.open).toHaveBeenCalledWith(other, listing);
 });
