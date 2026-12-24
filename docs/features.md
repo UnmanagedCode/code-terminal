@@ -103,11 +103,11 @@ cc agents can open shells and work in them with you, and can use your own shells
 - Where the files live: local projects `$CONDUCTOR_PLUGIN_DATA_DIR/history/<project>`; projects on another System `$HOME/.local/state/code-terminal/history/<project>` on that System.
 - **Shell support:**
 
-| Login shell | History guarantee | How it starts |
-|---|---|---|
-| bash | yes | interactive, loading `/etc/profile` and the first of `~/.bash_profile`, `~/.bash_login`, `~/.profile` itself, then pinning history |
-| zsh | yes | login shell; a `ZDOTDIR` wrapper sources the user's files, then pins history and gives `ZDOTDIR` back |
-| any other | no | cc's default login shell with `HISTFILE` set; the shell may ignore it |
+| Login shell | History guarantee | [Command completion](agent-shells.md#command-completion) for agents | How it starts |
+|---|---|---|---|
+| bash | yes | from bash 4.4 | interactive, loading `/etc/profile` and the first of `~/.bash_profile`, `~/.bash_login`, `~/.profile` itself, then pinning history |
+| zsh | yes | from zsh 4.3.17, with `zsh/zselect` | login shell; a `ZDOTDIR` wrapper sources the user's files, then pins history and gives `ZDOTDIR` back |
+| any other | no | no | cc's default login shell with `HISTFILE` set; the shell may ignore it |
 
 ## Touch devices
 

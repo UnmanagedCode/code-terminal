@@ -40,7 +40,7 @@ Declared in `conductor.plugin.json` (descriptions, input and output schemas), im
 | `open_shell` | `name`; a conductor also `project` and, for a worktree, `worktree` | — | no |
 | `read_shell` | `shell`; `lines` of scrollback above the screen, **or** `since` | `read` | yes |
 | `type_shell` | `shell`; `text`, `keys` or both (text goes first) | `type` | no |
-| `wait_shell` | `shell`; `text`, `quietMs`, `since`, `timeoutMs` | `read` | yes |
+| `wait_shell` | `shell`; `text`, `command`, `quietMs`, `since`, `timeoutMs` | `read` | yes |
 | `close_shell` | `shell` | `type`, and opened by an agent | no |
 
 - An argument a tool does not know is refused. An empty `keys` or `text` array counts as omitted. Ranges: the constants at the top of `lib/tools.js`.
@@ -90,13 +90,61 @@ A shell's output is also kept as plain text (`lib/outputLog.js`), addressed by *
 | `reason` | Holds when |
 |---|---|
 | `text` | one of `text` (literal, case-sensitive) is in the output after `since` |
+| `command` | `command` is true and the input typed at `since` has finished |
 | `exit` | the shell is not running |
+| `untracked` | `command` is true and cannot end this wait; the result's `untracked` says [why](#command-completion). At once, also when `text` or `quietMs` is given |
 | `quiet` | nothing was printed for `quietMs`, counted from the later of the call and the last output, so time spent looking up the caller counts |
 | `timeout` | `timeoutMs` passed |
 
+- `command` needs a `since` that is the `position` of an input that pressed Enter (`INVALID_ARGUMENT` otherwise); the last `RECORDS_MAX` such inputs are known. Of two at one position, the latest counts.
 - `since` defaults to the moment of the call, so older text is never a match. With an earlier `since`, `match.beforeCall` marks a match printed before the call. `alreadyOnScreen` says whether a wanted text was visible at the moment of the call.
 - The echo of typed input is output too: wait for text the command line does not contain.
 - The longest wait plus the caller lookup's deadline stays below `mcp.timeoutMs` (pinned by `tests/manifest.test.mjs`).
+
+## Command completion
+
+`wait_shell` with `command: true` returns `commands`: each finished command of the input typed at `since`, as `{exitCode, output}`, in order. They are there with `text`, `quiet` and `timeout` too. The shell integration prints invisible [marks](protocol.md#shell-marks); `CommandTracker` (`lib/commandTracker.js`) matches them to what was typed. Needs bash 4.4, or zsh 4.3.17 with its `zsh/zselect` module, or newer.
+
+**An agent never gets the result of the user's command as its own.** When the user's input could be involved, there is a reason instead of a result.
+
+| The input | Result |
+|---|---|
+| a command, a pipeline | one command with the shell's `$?` |
+| ended by Ctrl+C, a signal, Ctrl+Z | 130, 128+n, 148 |
+| a command over several lines | one command |
+| several commands | one entry each |
+| an empty line, a syntax error, Ctrl+C at the prompt, a failed `!` expansion in zsh | one entry with `exitCode: null`; its output holds the prompt, the typed line and any error |
+| `cmd &` | 0 at once |
+| `exit`, `exec cmd` | reason `exit`, with the code in `state.code` |
+| `exec` of another shell | nothing until the time limit; input after it is `program-running` |
+
+**Reasons** (`untracked`), decided when the agent types, or when other input arrives before the command starts. The constants are in `lib/commandTracker.js`.
+
+| Reason | When |
+|---|---|
+| `unsupported` | another login shell, or one too old; also no first prompt within `FIRST_PROMPT_MS` |
+| `program-running` | something runs at the time of typing: a program, SSH, a REPL, a nested shell |
+| `user-typed` | the user pressed a key less than `SETTLE_MS` before the agent typed, or before the prompt now showing appeared and that is less than `SETTLE_MS` ago; or submitted a line nothing answered yet (with no time limit: they may be inside a block); or typed before the agent's input finished |
+| `other-input` | the same for input of an agent; or input was already waiting at the prompt |
+| `not-started` | the line is at the prompt for `NOT_STARTED_MS`: an open quote or block, or a failed `!` expansion in bash |
+| `full-screen` | the command runs and shows a full-screen program |
+
+- `not-started`, `full-screen` and a late first prompt hold for the moment only: a later wait with the same `since` can still get the result.
+- Input that arrives while the agent's command runs does not take that command away, only the lines after it. An agent's own Ctrl+C takes nothing away.
+- **An Enter that crosses a prompt:** when the user's Enter came less than `SETTLE_MS` before a prompt and may not be answered, a line break in the output after that prompt counts as their unfinished line, and agents get `user-typed` until the next command. A prompt of several lines looks the same, so there one agent input goes untracked.
+- After a multi-line input whose lines were one command, the wait ends `SPLIT_GRACE_MS` after the prompt.
+
+**Limits**
+
+- Output printed by the user's own prompt hooks may be included.
+- After Ctrl+Z the stopped command counts as finished.
+- Keys the user types while a command runs show in its output.
+- A startup file that is sourced again and assigns `PROMPT_COMMAND` removes the bash hook, and live history sharing with it: input is then `program-running` until a new shell is opened.
+
+**Fake marks.** Each shell's marks carry a random id, so marks in ordinary files and recordings of other shells are ignored. A program that learns this shell's id (`set` shows it, a raw recording of this shell holds it) can fake them.
+
+- It can end a wait early, give it a wrong exit code or output range, or make agents see `untracked`.
+- It cannot change access, release or set the user's line (marks never reach `UserLine`, and `type_shell` never asks the tracker), shift positions or text, write input to the shell, change the page, or grow memory: a mark is at most `OSC_MAX` characters (`lib/outputLog.js`), and an input gets at most one command per line.
 
 ## The user-line rule
 
@@ -114,6 +162,7 @@ A shell's output is also kept as plain text (`lib/outputLog.js`), addressed by *
 | focus and mouse reports, query replies | not typing |
 
 - **No time limit:** a half line stays open when the browser closes or detaches.
+- **A returning prompt does not close it:** text typed while a command ran is not yet visible to the shell when it prints its prompt, and then appears on the new line. An agent's text would land in it.
 - **Programs:** the same rule holds inside a program, a password prompt included. After a lone key there (`y` at a prompt, `j` in `less`) agents stay blocked until Enter, Ctrl+C, or the end of the full-screen program.
 - **Leaving full screen** closes the line, unless the user pressed **two or more** keys within `TYPE_AHEAD_MS` before it: those may be type-ahead for the shell. One recent key counts as the one that quit the program (`q` in `less`).
   - **Still blocked:** quits of several keys in that time, such as tmux's Ctrl+B `d`, or movement keys right before `q`. Enter in the shell frees it.
