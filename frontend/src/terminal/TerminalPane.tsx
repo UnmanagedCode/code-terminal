@@ -1,36 +1,47 @@
 // One pane: an xterm.js terminal attached to a backend session, its header, and
 // the session's state with Restart once it is over.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import '@xterm/xterm/css/xterm.css';
-import { clampTitle, SCROLLBACK_LINES } from '../../../shared/terminal.js';
-import { createSession } from '../api';
+import { clampTitle, SCROLLBACK_LINES, type AccessLevel } from '../../../shared/terminal.js';
+import { createSession, isTimeout, type SessionInfo, type ShellOrigin } from '../api';
 import { checkoutLabel, type Checkout } from '../checkout';
 import type { Pane, SplitDir } from '../layout/tree';
-import { CloseIcon, SplitColIcon, SplitRowIcon } from '../icons';
+import { plainText } from '../untrusted';
+import { AccessSwitch, accessLabel } from './AccessSwitch';
 import { ExtraKeys } from './ExtraKeysBar';
 import { keySequence, Modifiers, type ExtraKeyId } from './extraKeys';
 import { attachClipboardKeys } from './keys';
 import { activateLink, linkTip, type LinkTip } from './links';
+import { PaneHeader } from './PaneHeader';
 import { silenceQueryReplies } from './queryReplies';
 import { connectSession, type ConnState, type Connection } from './socket';
 import { disableTextAssist } from './softKeyboard';
 import { attachTouchInput, type TouchInput } from './touchInput';
 import { attachTouchScroll } from './touchScroll';
 import { onThemeChange, terminalTheme, TERMINAL_FONT } from './theme';
+import { useHeldLine } from './useHeldLine';
 import { useTouchDevice } from './useTouchDevice';
 
+// What a pane knows of its shell when it is closed; `running`: the shell is not over.
+export type PaneShell = ShellOrigin & { running: boolean };
 
 type Props = {
   checkout: Checkout;
   pane: Pane;
+  // The shell's row in the polled listing; null while it has none.
+  listed: SessionInfo | null;
   focused: boolean;
   onFocus(): void;
   onSplit(dir: SplitDir): void;
-  onClose(): void;
+  // `null`: the backend has not said yet what shell this is.
+  onClose(shell: PaneShell | null): void;
   onSessionReplaced(sessionId: string): void;
+  // Resolves with the level the backend confirmed, rejects when it did not.
+  onSetAccess(level: AccessLevel): Promise<AccessLevel>;
+  onProblem(message: ReactNode): void;
 };
 
 function fontsReady(): Promise<unknown> {
@@ -50,7 +61,7 @@ function stateText(s: ConnState): string | null {
 
 const isOver = (s: ConnState) => s.kind === 'exited' || s.kind === 'failed' || s.kind === 'ended';
 
-export function TerminalPane({ checkout, pane, focused, onFocus, onSplit, onClose, onSessionReplaced }: Props) {
+export function TerminalPane({ checkout, pane, listed, focused, onFocus, onSplit, onClose, onSessionReplaced, onSetAccess, onProblem }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const term = useRef<Terminal | null>(null);
@@ -58,6 +69,11 @@ export function TerminalPane({ checkout, pane, focused, onFocus, onSplit, onClos
   const touchInput = useRef<TouchInput | null>(null);
   const [state, setState] = useState<ConnState>({ kind: 'connecting' });
   const [title, setTitle] = useState('');
+  // What the socket said: the shell's origin (kept while detached), its access level (null while
+  // detached: changes go unheard) and whether the user has an unfinished line.
+  const [shell, setShell] = useState<ShellOrigin | null>(null);
+  const [heard, setHeard] = useState<AccessLevel | null>(null);
+  const [lineOpen, setLineOpen] = useState(false);
   const [tip, setTip] = useState<LinkTip>(null);
   const [size, setSize] = useState({ cols: 0, rows: 0 });
   const [restartError, setRestartError] = useState<string | null>(null);
@@ -68,6 +84,9 @@ export function TerminalPane({ checkout, pane, focused, onFocus, onSplit, onClos
 
   useEffect(() => {
     const sessionId = pane.sessionId;
+    setShell(null);
+    setHeard(null);
+    setLineOpen(false);
     if (!sessionId) {
       setState({ kind: 'ended' });
       return;
@@ -124,6 +143,9 @@ export function TerminalPane({ checkout, pane, focused, onFocus, onSplit, onClos
           t.reset();
           setTitle(clampTitle(initialTitle));
         },
+        onShell: setShell,
+        onAccess: setHeard,
+        onUserLine: setLineOpen,
         onBytes: (d) => t.write(d),
         onState: setState,
       }, terminalTheme);
@@ -196,12 +218,29 @@ export function TerminalPane({ checkout, pane, focused, onFocus, onSplit, onClos
     }
   }
 
+  const origin = shell ?? listed;
+  const agentName = origin?.openedBy === 'agent' ? origin.name ?? '' : null;
+  const access = heard ?? listed?.access ?? null;
+  const held = useHeldLine(lineOpen && access === 'type' && state.kind === 'running');
+  const shownTitle = title || (agentName === null ? checkoutLabel(checkout) : '');
+
+  async function changeAccess(level: AccessLevel) {
+    const over = conn.current;
+    try {
+      const confirmed = await onSetAccess(level);
+      if (conn.current === over) setHeard((h) => (h === null ? null : confirmed));
+    } catch (e) {
+      onProblem(isTimeout(e)
+        ? 'No answer in time. The switch shows the last confirmed level.'
+        : <>Agent access not changed for <bdi>{agentName || shownTitle}</bdi>: still “{accessLabel(access!)}”. {e instanceof Error ? e.message : String(e)}</>);
+    }
+  }
+
   const note = stateText(state);
-  const label = title || checkoutLabel(checkout);
   return (
     <section
       className={`pane${focused ? ' pane-focused' : ''}`}
-      aria-label={`Shell: ${label}`}
+      aria-label={plainText(agentName === null ? `Shell: ${shownTitle}` : `Agent shell: ${agentName}`)}
       data-pane-id={pane.id}
       data-session-id={pane.sessionId ?? ''}
       data-state={state.kind}
@@ -210,14 +249,12 @@ export function TerminalPane({ checkout, pane, focused, onFocus, onSplit, onClos
       onFocusCapture={onFocus}
       onMouseDown={onFocus}
     >
-      <header className="pane-header">
-        <span className="pane-title" title={label}>{label}</span>
-        <span className="pane-actions">
-          <button type="button" className="icon-button" aria-label="Split side by side" title="Split side by side" onClick={() => onSplit('row')}><SplitRowIcon /></button>
-          <button type="button" className="icon-button" aria-label="Split stacked" title="Split stacked" onClick={() => onSplit('col')}><SplitColIcon /></button>
-          <button type="button" className="icon-button" aria-label="Close shell" title="Close shell" onClick={onClose}><CloseIcon /></button>
-        </span>
-      </header>
+      <PaneHeader agentName={agentName} title={shownTitle} held={held} onSplit={onSplit}
+        onClose={() => onClose(shell && { ...shell, running: !isOver(state) })}
+        access={access && (
+          <AccessSwitch key={pane.sessionId} level={access} held={held} onChange={changeAccess}
+            onFocusTerminal={() => (touchInput.current ?? term.current)?.focus()} />
+        )} />
       <div className="pane-body" ref={body}>
         <div className="pane-terminal" ref={host} />
         {note && (

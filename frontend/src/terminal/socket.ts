@@ -1,14 +1,20 @@
 // The attach socket of one pane (docs/protocol.md → Session I/O). A dropped
 // socket reattaches with backoff while the backend still has the session; a
 // refused or dropped one whose session is gone means the session ended.
-import type { TerminalColors } from '../../../shared/terminal.js';
-import { listSessions, type SessionState } from '../api';
+import { ACCESS_LEVELS, type AccessLevel, type TerminalColors } from '../../../shared/terminal.js';
+import { listSessions, type SessionState, type ShellOrigin } from '../api';
 
 export type ConnState = SessionState | { kind: 'connecting' } | { kind: 'reconnecting' } | { kind: 'detached' };
 
 export interface ConnHandlers {
   // Sent before the replay: the terminal is reset, then the snapshot arrives as bytes.
   onHello(state: SessionState, title: string): void;
+  // Who opened the shell; with every hello.
+  onShell(shell: ShellOrigin): void;
+  // What agents may do with the shell; null while the page hears no changes (no open socket).
+  onAccess(level: AccessLevel | null): void;
+  // Whether the user has an unfinished line; false while the page hears no changes.
+  onUserLine(open: boolean): void;
   onBytes(data: Uint8Array): void;
   onState(state: ConnState): void;
 }
@@ -43,6 +49,10 @@ export function connectSession(id: string, size: () => { cols: number; rows: num
     ws.send(JSON.stringify({ type: 'colors', foreground, background, cursor }));
   }
 
+  function hearAccess(level: unknown) {
+    if (ACCESS_LEVELS.includes(level as AccessLevel)) h.onAccess(level as AccessLevel);
+  }
+
   function open() {
     const { cols, rows } = size();
     // `replies=backend`: this page never answers terminal queries.
@@ -57,18 +67,27 @@ export function connectSession(id: string, size: () => { cols: number; rows: num
     };
     s.onmessage = (ev) => {
       if (typeof ev.data !== 'string') return h.onBytes(new Uint8Array(ev.data as ArrayBuffer));
-      let m: { type?: string; state?: SessionState; title?: string };
+      let m: { type?: string; state?: SessionState; title?: string; access?: unknown; openedBy?: unknown; name?: unknown; userLine?: unknown; open?: unknown };
       try { m = JSON.parse(ev.data); } catch { return; }
       if (m.type === 'hello' && m.state) {
         h.onHello(m.state, typeof m.title === 'string' ? m.title : '');
+        h.onShell({ openedBy: m.openedBy === 'agent' ? 'agent' : 'user', name: typeof m.name === 'string' ? m.name : null });
+        hearAccess(m.access);
+        h.onUserLine(m.userLine === true);
         h.onState(m.state);
       } else if (m.type === 'state' && m.state) {
         h.onState(m.state);
+      } else if (m.type === 'access') {
+        hearAccess(m.access);
+      } else if (m.type === 'userLine') {
+        h.onUserLine(m.open === true);
       }
     };
     s.onclose = (ev) => {
       if (ws !== s || closed) return;
       ws = null;
+      h.onAccess(null);
+      h.onUserLine(false);
       if (ev.code === CLOSE_DETACHED) return h.onState({ kind: 'detached' });
       if (ev.code === CLOSE_KILLED) return h.onState({ kind: 'ended' });
       h.onState({ kind: 'reconnecting' });

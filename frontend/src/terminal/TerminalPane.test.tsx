@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import type { SessionInfo } from '../api';
 import type { ConnHandlers, ConnState } from './socket';
 
 const termModes = { applicationCursorKeysMode: false };
@@ -46,6 +47,7 @@ vi.mock('./socket', () => ({
 
 const { TerminalPane } = await import('./TerminalPane');
 const { EXTRA_KEYS } = await import('./extraKeys');
+const { HELD_HINT_DELAY_MS } = await import('./useHeldLine');
 const { EMPTY_LINE, feedLine, lineText } = await import('../../../harness/mobile-input/captureLog');
 const { TITLE_MAX_CHARS } = await import('../../../shared/terminal.js');
 
@@ -84,8 +86,14 @@ afterEach(() => vi.unstubAllGlobals());
 
 const pane = { kind: 'pane' as const, id: 'p1', sessionId: '0b7c1f5e-3c1a-4c1e-9d2a-1f2e3d4c5b6a' };
 
-function renderPane(onSessionReplaced = vi.fn(), onFocus: () => void = () => {}) {
-  render(<TerminalPane checkout={{ project: 'alpha', worktree: 'feature' }} pane={pane} focused onFocus={onFocus} onSplit={() => {}} onClose={() => {}} onSessionReplaced={onSessionReplaced} />);
+const row = (o: Partial<SessionInfo> = {}): SessionInfo => ({
+  id: pane.sessionId, ordinal: 1, project: 'alpha', worktree: 'feature', state: { kind: 'running' }, title: '',
+  access: 'private', openedBy: 'user', name: null, ...o,
+});
+
+function renderPane(onSessionReplaced = vi.fn(), onFocus: () => void = () => {}, more: Partial<React.ComponentProps<typeof TerminalPane>> = {}) {
+  render(<TerminalPane checkout={{ project: 'alpha', worktree: 'feature' }} pane={pane} listed={null} focused onFocus={onFocus} onSplit={() => {}} onClose={() => {}}
+    onSessionReplaced={onSessionReplaced} onSetAccess={async (l) => l} onProblem={() => {}} {...more} />);
   return onSessionReplaced;
 }
 
@@ -485,6 +493,149 @@ describe('TerminalPane', () => {
         await renderTouch();
         await waitFor(() => expect(document.activeElement).toBe(proxy()));
       });
+    });
+  });
+
+  describe('what agents may do', () => {
+    const AGENT = { openedBy: 'agent', name: 'dev server' } as const;
+    const USER = { openedBy: 'user', name: null } as const;
+    const access = () => screen.queryByRole('button', { name: /^Agent access: / });
+    const mark = () => screen.queryByRole('img', { name: 'Opened by an agent' });
+    const hint = () => screen.queryByText("Agents can't type yet");
+    async function attach(shell: { openedBy: 'user' | 'agent'; name: string | null }, level: 'private' | 'read' | 'type', more = {}) {
+      renderPane(vi.fn(), undefined, more);
+      await waitFor(() => expect(handlers).not.toBeNull());
+      act(() => {
+        handlers!.onHello({ kind: 'running' }, 'npm run dev');
+        handlers!.onShell(shell);
+        handlers!.onAccess(level);
+        handlers!.onUserLine(false);
+        handlers!.onState({ kind: 'running' });
+      });
+    }
+    const line = (open: boolean) => act(() => handlers!.onUserLine(open));
+    const wait = (ms: number) => act(() => { vi.advanceTimersByTime(ms); });
+
+    // Invariant: the socket's level is shown while it is heard, the listing's otherwise, and none is made up.
+    test('a detached pane shows the listed level, an attached one the socket\'s, and an unknown shell no switch', async () => {
+      await attach(USER, 'type', { listed: row({ access: 'read' }) });
+      expect(access()?.getAttribute('aria-label')).toBe('Agent access: Agents can type');
+      act(() => { handlers!.onAccess(null); handlers!.onState({ kind: 'detached' }); });
+      expect(access()?.getAttribute('aria-label')).toBe('Agent access: Agents can read');
+      cleanup();
+      renderPane();
+      expect(access()).toBeNull();
+    });
+
+    // Invariant: an agent's shell is told from the user's by its mark and label, and its texts are never markup.
+    test('an agent\'s pane has the mark, its name and the title as text; a user\'s pane has no mark', async () => {
+      const name = '<b>dev</b>\u202e';
+      await attach({ ...AGENT, name }, 'type');
+      expect(mark()).toBeTruthy();
+      expect(screen.getByText(name).tagName).toBe('BDI');
+      expect(screen.getByText('npm run dev').tagName).toBe('BDI');
+      expect(document.querySelector('.pane-header b')).toBeNull();
+      expect(screen.getByRole('region', { name: 'Agent shell: <b>dev</b>' })).toBeTruthy();
+      cleanup();
+      handlers = null;
+      await attach(USER, 'private');
+      expect(mark()).toBeNull();
+      expect(screen.getByRole('region', { name: 'Shell: npm run dev' })).toBeTruthy();
+    });
+
+    // Invariant: the hint is for a line that has kept agents out for a while: at `type` only, after the delay, gone at once.
+    test('the hint and the switch\'s waiting name come only after the delay, go at once, and leave the mark', async () => {
+      await attach(AGENT, 'type');
+      vi.useFakeTimers();
+      try {
+        line(true);
+        wait(HELD_HINT_DELAY_MS - 1);
+        expect(hint()).toBeNull();
+        line(false);
+        line(true);
+        wait(HELD_HINT_DELAY_MS - 1);
+        expect(hint()).toBeNull();
+        wait(1);
+        expect(hint()).toBeTruthy();
+        expect(mark()).toBeTruthy();
+        expect(access()?.getAttribute('aria-label')).toBe('Agent access: Agents can type, waiting for your unfinished line');
+        line(false);
+        expect(hint()).toBeNull();
+        expect(access()?.getAttribute('aria-label')).toBe('Agent access: Agents can type');
+      } finally { vi.useRealTimers(); }
+    });
+
+    test.each(['private', 'read'] as const)('at %s an open line never brings the hint', async (level) => {
+      await attach(USER, level);
+      vi.useFakeTimers();
+      try {
+        line(true);
+        wait(HELD_HINT_DELAY_MS * 3);
+        expect(hint()).toBeNull();
+      } finally { vi.useRealTimers(); }
+    });
+
+    // Invariant: a level the backend did not confirm is never shown, and the user is told what holds.
+    test.each([
+      ['a refusal', new Error('no such session'), /not changed for .*npm run dev.*still “Private”.*no such session/],
+      ['a timeout', new DOMException('late', 'TimeoutError'), /No answer in time/],
+    ])('after %s the old level stays and the problem is told', async (_n, error, text) => {
+      const onProblem = vi.fn();
+      await attach(USER, 'private', { onSetAccess: () => Promise.reject(error), onProblem });
+      fireEvent.click(access()!);
+      fireEvent.click(screen.getByRole('menuitemradio', { name: 'Agents can read' }));
+      await waitFor(() => expect(onProblem).toHaveBeenCalledTimes(1));
+      expect(access()?.getAttribute('aria-label')).toBe('Agent access: Private');
+      expect(render(<p data-testid="told">{onProblem.mock.calls[0][0]}</p>).getByTestId('told').textContent).toMatch(text);
+    });
+
+    // Invariant: a confirmed level shows without waiting for the socket's own message.
+    test('a confirmed change shows in the switch', async () => {
+      const onSetAccess = vi.fn(async (l: 'private' | 'read' | 'type') => l);
+      await attach(USER, 'private', { onSetAccess });
+      fireEvent.click(access()!);
+      fireEvent.click(screen.getByRole('menuitemradio', { name: 'Agents can read' }));
+      await waitFor(() => expect(access()?.getAttribute('aria-label')).toBe('Agent access: Agents can read'));
+      expect(onSetAccess).toHaveBeenCalledWith('read');
+    });
+
+    // Invariant: closing tells what is known of the shell, and that nothing is before hello.
+    test('Close passes the shell\'s origin and whether it still runs, or null before hello', async () => {
+      const onClose = vi.fn();
+      const closeIt = () => fireEvent.click(screen.getByRole('button', { name: 'Close shell' }));
+      renderPane(vi.fn(), undefined, { onClose, listed: row(AGENT) });
+      closeIt();
+      expect(onClose).toHaveBeenLastCalledWith(null);
+      cleanup();
+      handlers = null;
+      await attach(AGENT, 'type', { onClose });
+      closeIt();
+      expect(onClose).toHaveBeenLastCalledWith({ ...AGENT, running: true });
+      act(() => handlers!.onState({ kind: 'reconnecting' }));
+      closeIt();
+      expect(onClose).toHaveBeenLastCalledWith({ ...AGENT, running: true });
+      act(() => handlers!.onState({ kind: 'exited', code: 0, signal: null }));
+      closeIt();
+      expect(onClose).toHaveBeenLastCalledWith({ ...AGENT, running: false });
+    });
+
+    // Invariant: nothing the switch, its menu, the level or the line does is typed into the shell.
+    test.each([false, true])('access, line and menu events send no input (touch: %s)', async (onTouch) => {
+      stubMatchMedia(onTouch);
+      await attach(USER, 'type');
+      if (onTouch) await waitFor(() => expect(document.querySelector('.xterm-touch-input')).not.toBeNull());
+      line(true);
+      act(() => handlers!.onAccess('read'));
+      line(false);
+      const open = () => { fireEvent.pointerDown(access()!); fireEvent.click(access()!); };
+      open();
+      fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' });
+      fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+      open();
+      fireEvent.click(screen.getByRole('menuitemradio', { name: 'Private' }));
+      await act(async () => {});
+      expect(access()?.getAttribute('aria-label')).toBe('Agent access: Private');
+      expect(sendInput).not.toHaveBeenCalled();
     });
   });
 });

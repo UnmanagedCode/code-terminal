@@ -1,7 +1,7 @@
 // The page: a tab bar of open checkouts over the active checkout's split layout.
 // Route state is `?project=<name>[&worktree=<name>]`; layouts persist per checkout on the backend.
 // code-conductor's row menus arrive as `?ccProject=&ccWorktree=` and are turned into that route.
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import * as api from './api';
 import { availabilityNote, checkoutKey, checkoutLabel, checkoutPresence, goneReason, sameCheckout, type Checkout } from './checkout';
 import { ConfirmDialog } from './dialog/ConfirmDialog';
@@ -26,7 +26,7 @@ export function App() {
   const [projects, setProjects] = useState<ProjectInfo[] | null>(null);
   const [projectsError, setProjectsError] = useState<string | null>(null);
   const [fatal, setFatal] = useState<api.ApiError | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<ReactNode>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [focused, setFocused] = useState<Record<string, string | null>>({});
@@ -40,7 +40,7 @@ export function App() {
   const isOpen = useCallback((c: Checkout) => tabsRef.current.open.some((t) => sameCheckout(t, c)), [tabsRef]);
   const layouts = useLayouts(isOpen, report);
   const { ensureLayout, mutate } = layouts;
-  const { sessions, refresh: refreshSessions, kill, markKilled, isKilled } = useSessions(projects !== null);
+  const { sessions, refresh: refreshSessions, setAccess, kill, markKilled, isKilled } = useSessions(projects !== null);
 
   const loadProjects = useCallback(async (initial: boolean) => {
     try {
@@ -107,7 +107,7 @@ export function App() {
       const id = await createIn(c);
       if (id === null) return;
       await place(c, newPane(id));
-      refreshSessions();
+      void refreshSessions();
     } catch (e) { report(e); } finally { markStarting(key, false); }
   }, [createIn, place, refreshSessions, report, markStarting]);
 
@@ -118,7 +118,7 @@ export function App() {
       const added = newPane(id);
       mutate(c, (t) => (t ? split(t, pane.id, dir, added) : added));
       setFocus(c, added.id);
-      refreshSessions();
+      void refreshSessions();
     } catch (e) { report(e); }
   }, [createIn, mutate, setFocus, refreshSessions, report]);
 
@@ -136,7 +136,7 @@ export function App() {
     }
     if (pane.sessionId) kill(pane.sessionId);
     mutate(c, (t) => (t ? updatePane(t, pane.id, { sessionId }) : t));
-    refreshSessions();
+    void refreshSessions();
   }, [isOpen, mutate, kill, refreshSessions, report]);
 
   // Gives every live session of `c` that no pane shows a pane. Never automatic:
@@ -165,7 +165,7 @@ export function App() {
       dispatch({ type: 'close', index });
       layouts.drop(c);
     }
-    refreshSessions();
+    void refreshSessions();
   }, [layouts, markKilled, sessions, tabsRef, dispatch, refreshSessions, report]);
 
   // Asks first when a target checkout has running shells; the count is fetched
@@ -292,11 +292,14 @@ export function App() {
                 key={pane.id}
                 checkout={active}
                 pane={pane}
+                listed={sessions.find((s) => s.id === pane.sessionId) ?? null}
                 focused={pane.id === focused[activeKey!]}
                 onFocus={() => setFocus(active, pane.id)}
                 onSplit={(dir) => void splitPane(active, pane, dir)}
                 onClose={() => closePane(active, pane)}
                 onSessionReplaced={(id) => replaceSession(active, pane, id)}
+                onSetAccess={(level) => setAccess(pane.sessionId!, level)}
+                onProblem={setNotice}
               />
             )}
           />

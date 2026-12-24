@@ -34,9 +34,16 @@ afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 function connect() {
   const states: ConnState['kind'][] = [];
-  const conn = connectSession(ID, () => ({ cols: 80, rows: 24 }), { onHello() {}, onBytes() {}, onState: (s) => states.push(s.kind) }, () => colors);
+  const shells: unknown[] = [];
+  const levels: unknown[] = [];
+  const lines: boolean[] = [];
+  const conn = connectSession(ID, () => ({ cols: 80, rows: 24 }), {
+    onHello() {}, onBytes() {}, onState: (s) => states.push(s.kind),
+    onShell: (s) => shells.push(s), onAccess: (l) => levels.push(l), onUserLine: (o) => lines.push(o),
+  }, () => colors);
   FakeSocket.all[0].open();
-  return { conn, states };
+  const hear = (m: unknown) => FakeSocket.all.at(-1)!.onmessage?.({ data: JSON.stringify(m) });
+  return { conn, states, shells, levels, lines, hear };
 }
 
 describe('connectSession', () => {
@@ -108,5 +115,36 @@ describe('connectSession', () => {
     const { conn } = connect();
     conn.sendColors();
     expect(FakeSocket.all[0].sent).toHaveLength(2);
+  });
+
+  const hello = { type: 'hello', state: { kind: 'running' }, title: '', access: 'type', openedBy: 'agent', name: 'dev', userLine: true };
+
+  // Invariant: what the switch, the mark and the hint show comes from hello and then from each message.
+  test('the origin, the access level and the open line come from hello, later changes from their messages', () => {
+    const { shells, levels, lines, hear } = connect();
+    hear(hello);
+    expect(shells).toEqual([{ openedBy: 'agent', name: 'dev' }]);
+    hear({ type: 'access', access: 'read' });
+    hear({ type: 'userLine', open: false });
+    expect(levels).toEqual(['type', 'read']);
+    expect(lines).toEqual([true, false]);
+  });
+
+  // Invariant: the page never shows a level it does not know.
+  test('a level outside ACCESS_LEVELS is ignored', () => {
+    const { levels, hear } = connect();
+    hear({ ...hello, access: 'root' });
+    hear({ type: 'access', access: 'root' });
+    hear({ type: 'access' });
+    expect(levels).toEqual([]);
+  });
+
+  // Invariant: a page that no longer hears changes claims no level and no open line.
+  test.each([4000, 4001, 1006])('a socket closed with %i clears the level and the open line', (code) => {
+    const { levels, lines, hear } = connect();
+    hear(hello);
+    FakeSocket.all[0].drop(code);
+    expect(levels).toEqual(['type', null]);
+    expect(lines).toEqual([true, false]);
   });
 });
