@@ -121,10 +121,12 @@ export async function toolHarness({ log = quietLog } = {}) {
 }
 
 // A WebSocket upgrade with explicit headers; resolves {status} for a refusal or {status: 101, ws}.
-export function upgrade(port, p, headers) {
+// `onSocket(ws)` runs before the dial: a message can arrive together with the handshake.
+export function upgrade(port, p, headers, onSocket = () => {}) {
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(`ws://127.0.0.1:${port}${p}`, { headers, perMessageDeflate: false });
     ws.binaryType = 'nodebuffer';
+    onSocket(ws);
     ws.once('unexpected-response', (_req, res) => { resolve({ status: res.statusCode }); res.resume(); ws.terminate(); });
     ws.once('upgrade', () => { /* opened below */ });
     ws.once('open', () => resolve({ status: 101, ws }));
@@ -134,14 +136,16 @@ export function upgrade(port, p, headers) {
 
 // Attach a browser-side client to a session, collecting what arrives.
 export async function attach(port, id, { cols = 80, rows = 24, query = '', headers = { host: CC_HOST, origin: CC_ORIGIN } } = {}) {
-  const r = await upgrade(port, `/api/sessions/${id}/io?cols=${cols}&rows=${rows}${query}`, headers);
-  if (r.status !== 101) return r;
-  const client = { ws: r.ws, status: 101, text: [], bytes: [], closed: null };
-  r.ws.on('message', (data, isBinary) => {
-    if (isBinary) client.bytes.push(Buffer.from(data));
-    else client.text.push(JSON.parse(data.toString('utf8')));
+  const client = { ws: null, status: 101, text: [], bytes: [], closed: null };
+  const r = await upgrade(port, `/api/sessions/${id}/io?cols=${cols}&rows=${rows}${query}`, headers, (ws) => {
+    client.ws = ws;
+    ws.on('message', (data, isBinary) => {
+      if (isBinary) client.bytes.push(Buffer.from(data));
+      else client.text.push(JSON.parse(data.toString('utf8')));
+    });
+    ws.on('close', (code) => { client.closed = code; });
   });
-  r.ws.on('close', (code) => { client.closed = code; });
+  if (r.status !== 101) return r;
   client.output = () => Buffer.concat(client.bytes).toString('utf8');
   return client;
 }
