@@ -5,6 +5,10 @@ import assert from 'node:assert/strict';
 import { SETTLE_MS } from '../lib/commandTracker.js';
 import { SHELLS, openShell, skipWithout } from './realShells.mjs';
 
+// A program that prints `on` once it runs. bash itself can lose a Ctrl+C that
+// comes between two commands of a line, so the shell must not print the sign to press it.
+const SLEEPER = "sh -c 'echo on; exec sleep 60'";
+
 for (const name of Object.keys(SHELLS)) {
   const it = (what, fn, opts = {}) => test(`${name}: ${what}`, async () => {
     const s = await openShell(name, opts);
@@ -46,14 +50,14 @@ for (const name of Object.keys(SHELLS)) {
     });
 
     it('Ctrl+C ends a command with 130, and Ctrl+Z with 148', async (s) => {
-      const a = s.agent('echo on; sleep 60\r');
+      const a = s.agent(`${SLEEPER}\r`);
       await s.shows('\non\n', a);
       s.agent('\x03');
       const [reason, , [[code]]] = await s.wait(a);
       assert.deepEqual([reason, code], ['command', 130]);
       await s.prompt(a);
       s.skip(SETTLE_MS);
-      const b = s.agent('echo on; sleep 60\r');
+      const b = s.agent(`${SLEEPER}\r`);
       await s.shows('\non\n', b);
       s.agent('\x1a');
       assert.equal((await s.wait(b))[2][0][0], 148);
@@ -164,7 +168,7 @@ for (const name of Object.keys(SHELLS)) {
       }, slow);
 
       it(`the user's Ctrl+C ends the agent's command, and what follows is not told apart${how}`, async (s) => {
-        const at = s.agent('echo on; sleep 60\recho two\r');
+        const at = s.agent(`${SLEEPER}\recho two\r`);
         await s.shows('\non\n', at);
         s.user('\x03');
         const [reason, untracked, commands] = await s.wait(at);
