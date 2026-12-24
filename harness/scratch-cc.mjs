@@ -13,9 +13,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-// The cc commit whose `GET /api/terminal` and plugin manifest rules (`menuItems`) this plugin is built against;
-// it must also pass `CONDUCTOR_PLUGIN_DATA_DIR` to the plugin backend.
-export const CC_COMMIT = '32f0b60d';
+// The cc commit whose `GET /api/terminal` and plugin manifest rules (`menuItems`, typed `mcp` tools) this plugin is
+// built against; it must also pass `CONDUCTOR_PLUGIN_DATA_DIR` to the plugin backend.
+export const CC_COMMIT = '2ed1af2e';
 export const PLUGIN_ID = 'code-terminal';
 const BOOT_TIMEOUT_MS = 240_000;
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');

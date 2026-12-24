@@ -14,15 +14,20 @@ export async function run({ page, scratch, shot }) {
 
   // Opens `Open terminal` from the ⋮ of a sidebar row (`selector` finds the row) and returns the plugin frame.
   async function openTerminal(row, trigger) {
+    // The last-used trigger keeps focus, and with it a tooltip that covers the rows below it.
+    await page.evaluate(() => document.activeElement?.blur());
+    await page.mouse.move(0, 0);
+    await page.getByRole('tooltip').waitFor({ state: 'hidden' });
     await row.hover();
     await row.getByRole('button', { name: trigger, exact: true }).click();
     await page.getByRole('menuitem', { name: /^Open terminal/ }).click();
+    // cc animates the menu out; the next one must not open beside it.
+    await page.getByRole('menu').waitFor({ state: 'detached' });
     return page.frameLocator('iframe[data-plugin-frame]');
   }
   const projectRow = page.locator('[data-project-row="menu-demo"]');
   const worktreeRow = () => page.locator(`[data-worktree-row="${wt.name}"]`);
   await projectRow.waitFor();
-  await page.getByRole('button', { name: /^Worktrees/ }).click();
   await worktreeRow().waitFor();
 
   // Worktree row: the worktree's tab, one shell, running in the worktree.
