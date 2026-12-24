@@ -1,6 +1,6 @@
 # Features
 
-> See also: [README](../README.md) · [protocol](protocol.md) · [architecture](architecture.md)
+> See also: [README](../README.md) · [protocol](protocol.md) · [architecture](architecture.md) · [agent shells](agent-shells.md)
 
 ## Layout of the page
 
@@ -72,6 +72,16 @@
 
 - **Restart** opens a new shell in the same checkout, in the same pane.
 - **Reload** keeps shells: each pane reattaches and replays its screen and scrollback (up to `SCROLLBACK_LINES`, `lib/session.js`), including a full-screen program's alternate screen and modes such as bracketed paste.
+
+## Shells agents open
+
+cc agents can open shells and work in them with you, and can use your own shells when their access level allows ([agent shells](agent-shells.md)).
+
+- An agent's shell belongs to a checkout like any other: it counts as running in the picker, and the checkout's tab offers it in the banner "N shells in this checkout are not in this layout" → **Show**. Without an open tab nothing announces it.
+- Shown in a pane it is an ordinary shell: you and the agent type into the same program. While you have an unfinished line, agents cannot type; Enter or Ctrl+C lets them again.
+- **Closing its pane or its tab kills it**, like your own shells; the tab's dialog counts it.
+- It outlives the agent's session, and closes by itself when its worktree is deleted.
+- Your own shells start private: agents see that they exist, not what is in them. The page has no control to change that.
 
 ## Links
 

@@ -52,6 +52,17 @@ test('a terminal open that never completes is abandoned at the deadline', async 
   }
 });
 
+test('the session lookup has its own, shorter deadline than other calls', async () => {
+  const silent = net.createServer(() => {});
+  await new Promise((r) => silent.listen(0, '127.0.0.1', r));
+  try {
+    const cc = createCcClient(`http://127.0.0.1:${silent.address().port}`, { requestTimeoutMs: 60_000, lookupTimeoutMs: 50 });
+    await assert.rejects(cc.listInstances(), (e) => e instanceof Refusal && e.status === 504 && e.code === 'HOST_TIMEOUT');
+  } finally {
+    silent.close();
+  }
+});
+
 test('an over-large refusal body is capped, not buffered whole', async () => {
   const fake = await startFakeCc({ terminal: () => ({ refuse: { status: 500, body: { error: 'x'.repeat(200 * 1024) } } }) });
   try {

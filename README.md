@@ -11,6 +11,7 @@ A [code-conductor](https://github.com/UnmanagedCode/code-conductor) (cc) plugin:
 - Shells live in the plugin backend: a browser reload reattaches and replays screen and scrollback.
 - "Open terminal" in cc's project and worktree `⋮` menus opens (or reuses) that checkout's tab.
 - On touch devices, an extra-keys bar (Esc, Tab, one-shot/lockable Ctrl and Alt, arrows, a few symbols) under each pane, and a hidden touch input that takes the typing so soft keyboards do not suggest, autocorrect, auto-space or capitalize.
+- cc agents open, read and type into shells through MCP tools, within the access level each shell has: [docs/agent-shells.md](docs/agent-shells.md).
 - Projects on a System without terminal support are shown disabled with cc's reason.
 
 Details: [docs/features.md](docs/features.md).
@@ -18,7 +19,7 @@ Details: [docs/features.md](docs/features.md).
 ## Technical overview
 
 - **Stack:** Node (ESM, `>=22.12`) + Express + `ws` + `@xterm/headless` backend; Vite + React + TypeScript + `@xterm/xterm` frontend.
-- **Manifest:** `conductor.plugin.json` (`id` `code-terminal`, `pluginApi` 1, health path `/api/health`, `menuItems`).
+- **Manifest:** `conductor.plugin.json` (`id` `code-terminal`, `pluginApi` 1, health path `/api/health`, `menuItems`, `mcp` tools).
 - **Terminals:** the backend opens each one through cc's `GET /api/terminal` WebSocket and keeps a headless mirror of it for reattach; installs its shell integration through cc's `POST /api/exec`.
 - **Serving:** `server.js` listens on `127.0.0.1:$PORT` (default 4000), serves an allowlist of files from `frontend/dist`, and sends a CSP and `nosniff` on every response.
 - **Security:** every upgrade and API request passes an Origin/Host guard that refuses cross-site reads and mutations and any request naming the backend's own port (a direct dial, or DNS rebinding onto that port); mutations need a JSON content type. See [docs/protocol.md](docs/protocol.md#request-guard).
@@ -28,15 +29,15 @@ Details: [docs/features.md](docs/features.md).
 ```
 conductor.plugin.json   plugin manifest
 server.js               backend wiring
-lib/                    backend modules (guard, cc client, sessions, probe, shell launch, layouts, api, ws)
+lib/                    backend modules (guard, cc client, sessions, probe, shell launch, layouts, api, ws, agent tools)
 shell/                  shell integration installed on each System (install.sh, bashrc, zsh/)
-shared/                 layout validator and terminal limits shared by backend and frontend
+shared/                 layout validator, terminal limits and input rules shared by backend and frontend
 frontend/               Vite app; src/**/*.test.ts(x) are Vitest tests
 tests/                  backend tests (node --test) with a fake cc; tests/integration/ need a real cc
 harness/scratch-cc.mjs  throwaway isolated cc for real-cc tests and Playwright
 harness/mutation/       mutation-verification config (see its README)
 harness/playwright/     visual scenarios over the shared code-playwright
-docs/                   features, protocol, architecture
+docs/                   features, protocol, architecture, agent shells
 .code-conductor/        post-worktree-create hook (links the out-of-tree .wiki)
 ```
 
@@ -53,7 +54,7 @@ Internals: [docs/architecture.md](docs/architecture.md).
 | `npm run typecheck` | `tsc -p frontend` |
 | `npm test` | backend (`node --test "tests/**/*.test.mjs"`) then frontend (`vitest run --config frontend/vitest.config.ts`) |
 | `RUN_REAL_CC=1 npm run test:server` | also runs `tests/integration/` against scratch ccs (needs `CC_PROJECTS_ROOT`) |
-| `node harness/playwright/run.mjs [split\|reload\|history\|untrusted-output\|tabs\|menu\|mobile]` | visual scenarios against a scratch cc; screenshots in `harness/playwright/out/` |
+| `node harness/playwright/run.mjs [split\|reload\|history\|untrusted-output\|tabs\|menu\|mobile\|replies]` | visual scenarios against a scratch cc; screenshots in `harness/playwright/out/` |
 | `node harness/playwright/screenshot.mjs [out.png]` | screenshot of the standalone page |
 | `npx vite build --config harness/mobile-input/vite.config.ts` | builds the phone test page into `harness/mobile-input/dist/` |
 
@@ -69,6 +70,9 @@ All need `CC_PROJECTS_ROOT` exported when run outside a cc-spawned shell.
 - On a touch device a hardware keyboard sends only Enter, Backspace, arrows, Tab, Escape and Ctrl/Alt plus a character, the keyboard's spacebar swipe moves the shell cursor (it sends arrow keys), and password managers such as Bitwarden may still offer a suggestion on the empty input; the single-tap Backspace workaround is tuned to SwiftKey on one Android device (shift, ?123/ABC, emoji and the spacebar swipe are verified not to delete; any other keyboard key that emits a bare 229 key pair, such as the globe/IME switch, voice input, GIF, clipboard, settings or hide-keyboard keys, or another keyboard app, would delete one character) and iOS is untested.
 - Ctrl/⌘+1…9 switch tabs only while focus is inside the plugin's frame, and never reach the shell.
 - Browsers that ignore `interactive-widget=resizes-content` (iOS Safari) overlay the soft keyboard instead of resizing the page, so it can cover the extra-keys bar.
+- Agents stay blocked from typing after the user presses a lone key in a program (`y` at a prompt, `j` in `less`), until Enter, Ctrl+C or the end of a full-screen program: [the user-line rule](docs/agent-shells.md#the-user-line-rule).
+- The page has no control for a shell's access level, and levels are lost, with the shells, when the plugin backend restarts.
+- Access levels guide cooperating agents; they do not stop hostile local code, which can call the tool endpoint as any session or the access route with a forged `Origin`.
 - Shells do not survive a restart of the plugin backend, of cc, or of a remote System's provider: their panes show `ended` with **Restart**.
 - bash runs as an interactive shell that loads the login files itself, not as `bash -l` (a login bash never reads an init file, which per-project history needs).
 - The history guarantees cover bash and zsh only; another login shell gets `HISTFILE` and may ignore it.
