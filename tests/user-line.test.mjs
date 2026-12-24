@@ -55,6 +55,12 @@ test('the key after Ctrl+V is taken literally: an Enter there does not submit', 
   assert.equal(open('\x16', '\r'), true);
   assert.equal(open('\x16', '\x03'), true);
   assert.equal(open('\x16', '\r', '\r'), false);
+  // One message is one key, also when it starts with Escape.
+  for (const key of ['\x1b\r', '\x1b\x03', '\x1b[A', '\x1b[200~one\rtwo\r\x1b[201~']) {
+    assert.equal(open(`\x16${key}`), true, JSON.stringify(key));
+    assert.equal(open('\x16', key), true, `${JSON.stringify(key)} on its own`);
+    assert.equal(open('\x16', key, '\r'), false, `${JSON.stringify(key)}, then Enter`);
+  }
 });
 
 test('focus reports, mouse reports and query replies are not typing', () => {

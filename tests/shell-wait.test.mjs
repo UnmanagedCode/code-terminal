@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Session } from '../lib/session.js';
 import { waitForShell } from '../lib/shellWait.js';
+import { createTools } from '../lib/tools.js';
 import { StubSocket, callTool, quietLog, toolHarness, until } from './helpers.mjs';
 
 // A clock whose timers fire only when the test advances it.
@@ -30,15 +31,15 @@ function fakeClock() {
 
 function setup() {
   const upstream = new StubSocket();
-  const session = new Session({ id: 'id-1', project: 'alpha', worktree: null, upstream, cols: 40, rows: 10, log: quietLog, openedBy: 'agent' });
   const clock = fakeClock();
+  const session = new Session({ id: 'id-1', project: 'alpha', worktree: null, upstream, cols: 40, rows: 10, log: quietLog, openedBy: 'agent', now: clock.now });
   let listeners = 0;
   const onChange = session.onChange.bind(session);
   session.onChange = (fn) => { const off = onChange(fn); listeners++; return () => { listeners--; off(); }; };
   const wait = (o = {}) => {
     const w = { settled: false };
     w.done = waitForShell({
-      session, texts: [], quietMs: null, timeoutMs: 1000, since: session.output.end, callPosition: session.output.end,
+      session, texts: [], quietMs: null, timeoutMs: 1000, since: session.output.end, callPosition: session.output.end, calledAt: clock.now(),
       whenPrivate: () => new Error('made private'), clock, ...o,
     }).finally(() => { w.settled = true; });
     return w;
@@ -151,6 +152,68 @@ test('an abort ends the wait and leaves no listener and no timer', async () => {
   assert.deepEqual([clock.pending(), listeners()], [0, 0]);
   await assert.rejects(wait({ signal: hangup.signal }).done, /gone/);
   assert.deepEqual([clock.pending(), listeners()], [0, 0]);
+});
+
+// `wait_shell` on the fake clock. `lookup` runs while cc is asked about the caller.
+function toolWait({ session, clock }, args, lookup = () => {}) {
+  const callers = async () => { await Promise.resolve(); lookup(); return { conductor: true, planMode: false }; };
+  const w = { settled: false };
+  w.done = createTools({ manager: { get: () => session }, callers, clock }).call('wait_shell', { shell: 'id-1', ...args }, 'main').finally(() => { w.settled = true; });
+  return w;
+}
+const turns = () => new Promise((r) => setTimeout(r, 5));
+
+test('quiet time runs during the caller lookup, from the call or the last output in it', async () => {
+  const silent = setup();
+  silent.print('old');
+  const r = await toolWait(silent, { quietMs: 200 }, () => silent.clock.advance(200)).done;
+  assert.deepEqual([r.reason, silent.clock.now()], ['quiet', 200], 'a lookup as long as the quiet time leaves nothing to wait for');
+
+  const printing = setup();
+  const w = toolWait(printing, { quietMs: 200 }, () => {
+    printing.clock.advance(100);
+    printing.print('x');
+    printing.clock.advance(50);
+  });
+  await turns();
+  printing.clock.advance(149);
+  await turns();
+  assert.equal(w.settled, false);
+  printing.clock.advance(1);
+  assert.deepEqual([(await w.done).reason, printing.clock.now()], ['quiet', 300]);
+});
+
+test('quiet time never starts before the call', async () => {
+  const t = setup();
+  t.print('old');
+  t.clock.advance(5000);
+  const w = toolWait(t, { quietMs: 200 });
+  await turns();
+  t.clock.advance(199);
+  await turns();
+  assert.equal(w.settled, false);
+  t.clock.advance(1);
+  assert.equal((await w.done).reason, 'quiet');
+});
+
+test('alreadyOnScreen describes the screen at the call, not output that came just after it', async () => {
+  const before = setup();
+  before.print('READY');
+  const seen = toolWait(before, { text: ['READY'], timeoutMs: 10 });
+  before.print('\x1b[2J');
+  await turns();
+  before.clock.advance(10);
+  const r = await seen.done;
+  assert.deepEqual([r.reason, r.alreadyOnScreen], ['timeout', true]);
+
+  const after = setup();
+  const w = toolWait(after, { text: ['READY'] });
+  after.print('READY');
+  assert.deepEqual(await w.done.then((x) => [x.reason, x.alreadyOnScreen]), ['text', false]);
+
+  const during = setup();
+  const d = await toolWait(during, { text: ['READY'] }, () => during.print('READY')).done;
+  assert.deepEqual([d.reason, d.alreadyOnScreen], ['text', false]);
 });
 
 const withTools = (fn) => async () => {

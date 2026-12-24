@@ -69,10 +69,3 @@ test('lineAround returns the whole line, however long, and only that line', () =
   assert.equal(log.lineAround(0, 1), 'before');
   assert.equal(log.lineAround(log.end - 1, log.end), 'after');
 });
-
-test('midSequence is true exactly while an escape sequence is unfinished', () => {
-  const log = logOf('a\x1b[3');
-  assert.equal(log.midSequence, true);
-  log.append(Buffer.from('1m'));
-  assert.equal(log.midSequence, false);
-});

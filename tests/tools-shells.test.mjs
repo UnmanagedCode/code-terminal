@@ -34,7 +34,7 @@ test('bad arguments are refused with the rule, and what was typed is not repeate
   const s = await h.openAs('main');
   const at = { shell: s.shell };
   for (const [tool, args] of [
-    ['type_shell', at], ['type_shell', { ...at, text: 'hunter2\x03' }], ['type_shell', { ...at, text: 'hunter2\r' }], ['type_shell', { ...at, text: 'hunter2\x85' }],
+    ['type_shell', at], ['type_shell', { ...at, keys: [] }], ['type_shell', { ...at, text: '', keys: [] }], ['type_shell', { ...at, text: 'hunter2\x03' }], ['type_shell', { ...at, text: 'hunter2\r' }], ['type_shell', { ...at, text: 'hunter2\x85' }],
     ['type_shell', { ...at, keys: ['hunter2'] }], ['type_shell', { ...at, text: 'hunter2'.repeat(5000) }], ['type_shell', { ...at, text: 7 }], ['type_shell', { text: 'hunter2' }],
     ['type_shell', { ...at, txet: 'hunter2' }],
     ['read_shell', { ...at, lines: 5001 }], ['read_shell', { ...at, lines: -1 }], ['read_shell', { ...at, lines: 1, since: 0 }], ['read_shell', { ...at, since: 1 }], ['read_shell', { ...at, since: -1 }],
@@ -48,6 +48,16 @@ test('bad arguments are refused with the rule, and what was typed is not repeate
   }
   assert.equal(h.typed(s.term), '');
   assert.equal((await h.rows()).length, 1);
+}));
+
+test('an empty array counts as omitted', withTools(async (h) => {
+  const s = await h.openAs('main');
+  assert.equal((await h.use('main', 'type_shell', { shell: s.shell, text: 'a', keys: [] })).position, 0);
+  await until(() => h.typed(s.term) === 'a', 2000, 'the text');
+  await h.print(s, 'READY');
+  const none = await h.use('main', 'wait_shell', { shell: s.shell, text: [], since: 0, timeoutMs: 20 });
+  assert.deepEqual([none.reason, none.match, none.alreadyOnScreen], ['timeout', null, false]);
+  assert.equal((await h.use('main', 'wait_shell', { shell: s.shell, text: [], quietMs: 100, timeoutMs: 5000 })).reason, 'quiet');
 }));
 
 test('read_shell shows the screen and the scrollback asked for, or everything after a position', withTools(async (h) => {
@@ -194,6 +204,16 @@ test('the text view keeps the end of long output and says what it left out; JSON
   assert.ok(text.endsWith('xEND'));
   assert.doesNotMatch(text, /START/);
   assert.match(text, /\b8 earlier characters/);
+}));
+
+test('as text, open_shell tells the new shell\'s id and link, and close_shell which one it closed', withTools(async (h) => {
+  const asText = async (tool, args) => (await callTool(h.plugin.port, 'feat', tool, args, { format: 'text' })).text;
+  const opened = await asText('open_shell', { name: 'dev server' });
+  const [row] = (await h.use('feat', 'list_shells')).shells;
+  for (const part of [row.shell, row.link, 'dev server', 'alpha/feat', 'running']) assert.ok(opened.includes(part), `${part} in: ${opened}`);
+  const closed = await asText('close_shell', { shell: row.shell });
+  assert.ok(closed.includes(row.shell), closed);
+  assert.deepEqual((await h.use('feat', 'list_shells')).shells, []);
 }));
 
 test('an unexpected fault is INTERNAL, without its text', async () => {

@@ -32,7 +32,7 @@ test('the longest wait plus the caller lookup fits in cc\'s deadline for a call'
 
 test('every kind of result of every tool passes its outputSchema, and has a text view', async () => {
   const h = await toolHarness();
-  // Runs one call in both formats; `again` is false for a call that can succeed only once.
+  // Runs one call in both formats; `again` is false for a call that changes something, whose text view has its own test.
   const check = async (what, name, args, again = true) => {
     const body = await callTool(h.plugin.port, 'boss', name, args);
     assert.ok(body.structured, `${what}: ${JSON.stringify(body)}`);

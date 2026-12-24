@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import xtermHeadless from '@xterm/headless';
 import { Session } from '../lib/session.js';
-import { StubSocket, quietLog, until } from './helpers.mjs';
+import { StubSocket, cellsOf, quietLog, until } from './helpers.mjs';
 
 const QUERIES = {
   'primary attributes': '\x1b[c', 'secondary attributes': '\x1b[>c', status: '\x1b[5n', 'cursor position': '\x1b[6n',
@@ -68,16 +68,65 @@ test('an old page that leaves in the middle of a query leaves the reply to the b
   s.kill();
 });
 
-test('an old page that arrives in the middle of a query leaves that reply to the backend, and answers the next', async () => {
-  const { s, print, sent } = newSession();
-  print('ab\x1b[');
-  const p = page(s, { old: true });
-  await p.attached();
-  print('6n\x1b[5n');
-  await settle(s, p.term);
-  assert.equal(sent().replace('\x1b[0n', ''), '\x1b[1;3R');
-  assert.equal(sent().split('\x1b[0n').length - 1, 1);
-  s.kill();
+// Text, attributes, wrapping, characters of 2 to 4 bytes, a title, and queries in 7-bit and 8-bit form.
+const EVERYTHING = 'ab\x1b[1;31mHELLO\x1b[0m—é漢😀\x1b]0;title\x07\x1b[6n\r\n\x1b[48;2;1;2;3mcd\x1b[?12$p\x1bP$qm\x1b\\e\x1b[3Cf\x1b[4;5Hg\x9b5n\x1b[4mh\x1b[cij';
+
+test('a page that attaches at any byte shows what the mirror shows, and each query gets one reply', async () => {
+  const bytes = Buffer.from(EVERYTHING);
+  const whole = new xtermHeadless.Terminal({ cols: 40, rows: 10, cursorBlink: true, allowProposedApi: true });
+  await new Promise((r) => whole.write(bytes, r));
+  const replies = await alone(EVERYTHING);
+  for (const old of [true, false]) {
+    for (let at = 0; at <= bytes.length; at++) {
+      const { s, upstream, sent } = newSession();
+      upstream.emit('message', bytes.subarray(0, at), true);
+      const p = page(s, { old });
+      await p.attached();
+      upstream.emit('message', bytes.subarray(at), true);
+      await settle(s, p.term);
+      const what = `old: ${old}, attached at ${at}`;
+      assert.deepEqual(cellsOf(p.term), cellsOf(whole), what);
+      const { text, cursor } = s.screen();
+      assert.deepEqual([text, cursor], [['abHELLO—é漢😀', 'cde   f', '', '    ghij'].join('\n'), { row: 4, col: 9 }], what);
+      assert.equal(sent(), replies, what);
+      s.kill();
+    }
+  }
+});
+
+test('a page gets the cursor where it is, also when the text ends at the right edge', async () => {
+  const full = 'x'.repeat(80);
+  for (const move of ['', '\r', '\x1b[2;40H', '\x1b[2;39H', '\x1b[1;1H', '\x1b[5;7H', '\x1b[?6h']) {
+    const { s, print } = newSession();
+    print(`${full}${move}`);
+    const p = page(s, { old: false });
+    await p.attached();
+    print('!');
+    await settle(s, p.term);
+    const { text, cursor } = s.screen();
+    const b = p.term.buffer.active;
+    assert.deepEqual({ row: b.cursorY + 1, col: Math.min(b.cursorX + 1, 40) }, cursor, JSON.stringify(move));
+    assert.equal(Array.from({ length: 10 }, (_, y) => b.getLine(y).translateToString(true)).join('\n').trimEnd(), text, JSON.stringify(move));
+    s.kill();
+  }
+});
+
+test('a snapshot sent in several messages loses no character between them', async () => {
+  // One to three bytes ahead shift every later character across the cuts.
+  for (const ahead of ['', 'a', 'ab']) {
+    const { s, print } = newSession();
+    const text = `${ahead}${'—'.repeat(60_000)}`;
+    print(text);
+    const p = page(s, { old: false });
+    await p.attached();
+    await settle(s, p.term);
+    const whole = new xtermHeadless.Terminal({ cols: 40, rows: 10, allowProposedApi: true });
+    await new Promise((r) => whole.write(text, r));
+    assert.ok(p.client.sent.filter((m) => m.binary).length > 1, 'one message only');
+    // A lost character shifts all that follow it, and the cursor.
+    assert.deepEqual(cellsOf(p.term), cellsOf(whole), JSON.stringify(ahead));
+    s.kill();
+  }
 });
 
 test('a query held for an old page that leaves before its snapshot is answered by the backend', async () => {

@@ -71,12 +71,26 @@ test('lowering access applies to the next call, also on an agent\'s own shell', 
 
 test('no tool changes an access level', withTools(async (h) => {
   const s = await h.openAsUser('alpha', null, 'read');
-  for (const tool of ['list_shells', 'open_shell', 'read_shell', 'type_shell', 'wait_shell', 'close_shell']) {
-    for (const extra of [{}, { access: 'type' }]) await h.use('main', tool, { shell: s.shell, name: 'n', text: ['x'], timeoutMs: 1, ...extra });
+  const own = await h.openAs('main');
+  const secret = await h.openAsUser();
+  const levels = async () => Object.fromEntries((await h.rows()).map((r) => [r.id, r.access]));
+  const before = await levels();
+  assert.deepEqual(before, { [s.shell]: 'read', [own.shell]: 'type', [secret.shell]: 'private' });
+  // Every call is valid, so each reaches its handler: it works, or is refused for the shell's level or opener.
+  assert.equal((await h.use('main', 'list_shells')).shells.length, 3);
+  const { shell: extra } = await h.openAs('main');
+  assert.deepEqual(await codes(h, 'main', secret.shell), all('SHELL_PRIVATE'));
+  assert.deepEqual(await codes(h, 'main', s.shell), { read_shell: 'ok', wait_shell: 'ok', type_shell: 'SHELL_READ_ONLY', close_shell: 'SHELL_READ_ONLY' });
+  const { close_shell: _last, ...using } = ON_SHELL;
+  for (const [tool, args] of Object.entries(using)) assert.equal((await h.use('main', tool, { shell: own.shell, ...args })).code, undefined, tool);
+  assert.deepEqual(await levels(), { ...before, [extra]: 'type' });
+  assert.equal((await h.use('main', 'close_shell', { shell: extra })).closed, true);
+  assert.deepEqual(await levels(), before);
+  // Nor does a tool take a level.
+  for (const [tool, args] of [['open_shell', { name: 'x' }], ...Object.entries(ON_SHELL).map(([t, a]) => [t, { shell: s.shell, ...a }])]) {
+    assert.equal((await h.use('main', tool, { ...args, access: 'type' })).code, 'INVALID_ARGUMENT', tool);
   }
-  await h.use('main', 'type_shell', { shell: s.shell, text: 'x' });
-  await h.use('main', 'wait_shell', { shell: s.shell, timeoutMs: 1 });
-  assert.equal((await h.rows()).find((r) => r.id === s.shell).access, 'read');
+  assert.deepEqual(await levels(), before);
 }));
 
 test('an unknown, dead or missing caller is refused, and so is every call while cc cannot be asked', withTools(async (h) => {

@@ -150,6 +150,23 @@ export async function attach(port, id, { cols = 80, rows = 24, query = '', heade
   return client;
 }
 
+// What a terminal shows: every cell with its colours and attributes, and the cursor.
+export function cellsOf(term) {
+  const b = term.buffer.active;
+  const rows = [];
+  for (let y = 0; y < b.length; y++) {
+    const line = b.getLine(y);
+    rows.push(Array.from({ length: term.cols }, (_, x) => {
+      const c = line.getCell(x);
+      return [
+        c.getChars() || ' ', c.getWidth(), c.getFgColorMode(), c.getFgColor(), c.getBgColorMode(), c.getBgColor(),
+        c.isBold(), c.isDim(), c.isItalic(), c.isUnderline(), c.isInverse(), c.isStrikethrough(),
+      ].join();
+    }));
+  }
+  return { rows, cursor: [b.cursorX, b.cursorY, b.baseY], buffer: b.type };
+}
+
 // A socket double with the `ws` surface Session uses. Send callbacks are held
 // until `flush()`, so a test decides when bytes count as written.
 export class StubSocket extends EventEmitter {
