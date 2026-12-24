@@ -1,11 +1,13 @@
 // Shared test plumbing: a plugin backend wired to a fake cc, and raw HTTP/upgrade
 // requests with full control over Host and Origin.
 import fs from 'node:fs';
+import { EventEmitter } from 'node:events';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import WebSocket from 'ws';
 import { createServer } from '../server.js';
+import { instanceRow, projectRow, startFakeCc } from './fakeCc.mjs';
 
 // A Host/Origin pair as cc's proxy delivers it (cc's own port, never the backend's).
 export const CC_HOST = 'cc.test:3999';
@@ -58,11 +60,73 @@ export function api(port, method, p, body) {
   });
 }
 
+// One tool call exactly as cc's MCP bridge sends it; resolves the 200 body.
+export async function callTool(port, sessionId, tool, args = {}, { format = 'json', signal } = {}) {
+  const res = await fetch(`http://127.0.0.1:${port}/api/mcp`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ tool, arguments: args, caller: { sessionId, project: null }, format }),
+    signal,
+  });
+  if (res.status !== 200) throw new Error(`tool call → ${res.status}: ${await res.text()}`);
+  return res.json();
+}
+
+// A plugin on a fake cc with projects alpha (worktree feat) and beta, and sessions running there.
+// `use(session, tool, args)` resolves the tool's data, or its refusal as `{error, code, details?}`.
+export async function toolHarness({ log = quietLog } = {}) {
+  const fake = await startFakeCc({
+    projects: [projectRow('alpha'), projectRow('beta')],
+    instances: [
+      instanceRow('main', 'alpha'), instanceRow('feat', 'alpha', 'feat'), instanceRow('other', 'beta'),
+      instanceRow('boss', '.conduct'), instanceRow('planner', 'alpha', null, { mode: 'plan' }),
+    ],
+  });
+  fake.worktrees.alpha = [{ worktreeName: 'feat', createdAt: '2026-01-01T00:00:00.000Z' }];
+  const shellLaunch = { specFor: async ({ project, worktree, cols, rows }) => ({ project, worktree, cols, rows }) };
+  const plugin = await startPlugin({ fake, shellLaunch, log });
+  const use = async (session, tool, args, opts) => {
+    const body = await callTool(plugin.port, session, tool, args, opts);
+    return body.structured ?? body;
+  };
+  const openAs = async (session, args = {}) => {
+    const accepted = fake.nextTerminal();
+    const row = await use(session, 'open_shell', { name: 'work', ...args });
+    if (row.code) throw new Error(`open_shell refused: ${row.code}`);
+    return { ...row, term: await accepted };
+  };
+  // A shell the user opened from the page.
+  const openAsUser = async (project = 'alpha', worktree = null, access = 'private') => {
+    const accepted = fake.nextTerminal();
+    const { id } = (await api(plugin.port, 'POST', '/api/sessions', { project, worktree, cols: 80, rows: 24 })).json;
+    if (access !== 'private') await api(plugin.port, 'PUT', `/api/sessions/${id}/access`, { access });
+    return { shell: id, term: await accepted };
+  };
+  const setAccess = (id, access) => api(plugin.port, 'PUT', `/api/sessions/${id}/access`, { access });
+  const rows = async () => (await api(plugin.port, 'GET', '/api/sessions')).json.sessions;
+  // Prints from the program, and resolves once the backend has it.
+  const print = async ({ shell, term }, text) => {
+    const { position } = (await use('boss', 'list_shells')).shells.find((s) => s.shell === shell);
+    term.ws.send(Buffer.from(text));
+    if (position !== null) await until(async () => (await use('boss', 'list_shells')).shells.find((s) => s.shell === shell).position > position, 2000, 'the output');
+  };
+  const typed = (term) => Buffer.concat(term.input).toString('utf8');
+  return {
+    fake, plugin, use, openAs, openAsUser, setAccess, rows, print, typed,
+    async close() {
+      await plugin.close();
+      await fake.close();
+    },
+  };
+}
+
 // A WebSocket upgrade with explicit headers; resolves {status} for a refusal or {status: 101, ws}.
-export function upgrade(port, p, headers) {
+// `onSocket(ws)` runs before the dial: a message can arrive together with the handshake.
+export function upgrade(port, p, headers, onSocket = () => {}) {
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(`ws://127.0.0.1:${port}${p}`, { headers, perMessageDeflate: false });
     ws.binaryType = 'nodebuffer';
+    onSocket(ws);
     ws.once('unexpected-response', (_req, res) => { resolve({ status: res.statusCode }); res.resume(); ws.terminate(); });
     ws.once('upgrade', () => { /* opened below */ });
     ws.once('open', () => resolve({ status: 101, ws }));
@@ -71,17 +135,61 @@ export function upgrade(port, p, headers) {
 }
 
 // Attach a browser-side client to a session, collecting what arrives.
-export async function attach(port, id, { cols = 80, rows = 24, headers = { host: CC_HOST, origin: CC_ORIGIN } } = {}) {
-  const r = await upgrade(port, `/api/sessions/${id}/io?cols=${cols}&rows=${rows}`, headers);
-  if (r.status !== 101) return r;
-  const client = { ws: r.ws, status: 101, text: [], bytes: [], closed: null };
-  r.ws.on('message', (data, isBinary) => {
-    if (isBinary) client.bytes.push(Buffer.from(data));
-    else client.text.push(JSON.parse(data.toString('utf8')));
+export async function attach(port, id, { cols = 80, rows = 24, query = '', headers = { host: CC_HOST, origin: CC_ORIGIN } } = {}) {
+  const client = { ws: null, status: 101, text: [], bytes: [], closed: null };
+  const r = await upgrade(port, `/api/sessions/${id}/io?cols=${cols}&rows=${rows}${query}`, headers, (ws) => {
+    client.ws = ws;
+    ws.on('message', (data, isBinary) => {
+      if (isBinary) client.bytes.push(Buffer.from(data));
+      else client.text.push(JSON.parse(data.toString('utf8')));
+    });
+    ws.on('close', (code) => { client.closed = code; });
   });
-  r.ws.on('close', (code) => { client.closed = code; });
+  if (r.status !== 101) return r;
   client.output = () => Buffer.concat(client.bytes).toString('utf8');
   return client;
+}
+
+// What a terminal shows: every cell with its colours and attributes, and the cursor.
+export function cellsOf(term) {
+  const b = term.buffer.active;
+  const rows = [];
+  for (let y = 0; y < b.length; y++) {
+    const line = b.getLine(y);
+    rows.push(Array.from({ length: term.cols }, (_, x) => {
+      const c = line.getCell(x);
+      return [
+        c.getChars() || ' ', c.getWidth(), c.getFgColorMode(), c.getFgColor(), c.getBgColorMode(), c.getBgColor(),
+        c.isBold(), c.isDim(), c.isItalic(), c.isUnderline(), c.isInverse(), c.isStrikethrough(),
+      ].join();
+    }));
+  }
+  return { rows, cursor: [b.cursorX, b.cursorY, b.baseY], buffer: b.type };
+}
+
+// A socket double with the `ws` surface Session uses. Send callbacks are held
+// until `flush()`, so a test decides when bytes count as written.
+export class StubSocket extends EventEmitter {
+  constructor() {
+    super();
+    this.sent = [];
+    this.pending = [];
+    this.paused = false;
+    this.closed = null;
+    this.autoFlush = true;
+  }
+  send(data, opts, cb) {
+    const binary = typeof opts === 'object' ? opts.binary !== false : true;
+    this.sent.push({ data: Buffer.isBuffer(data) ? Buffer.from(data) : data, binary: binary && typeof data !== 'string' });
+    if (cb) { if (this.autoFlush) queueMicrotask(cb); else this.pending.push(cb); }
+  }
+  flush() { for (const cb of this.pending.splice(0)) cb(); }
+  pause() { this.paused = true; }
+  resume() { this.paused = false; }
+  close(code) { this.closed = code ?? 1000; this.emit('close', this.closed); }
+  terminate() { this.close(1006); }
+  binaryOut() { return Buffer.concat(this.sent.filter((s) => s.binary).map((s) => s.data)); }
+  textOut() { return this.sent.filter((s) => !s.binary).map((s) => JSON.parse(s.data)); }
 }
 
 // Poll `fn` until it returns truthy; fails after `ms`.

@@ -1,6 +1,7 @@
 // The attach socket of one pane (docs/protocol.md → Session I/O). A dropped
 // socket reattaches with backoff while the backend still has the session; a
 // refused or dropped one whose session is gone means the session ended.
+import type { TerminalColors } from '../../../shared/terminal.js';
 import { listSessions, type SessionState } from '../api';
 
 export type ConnState = SessionState | { kind: 'connecting' } | { kind: 'reconnecting' } | { kind: 'detached' };
@@ -15,6 +16,8 @@ export interface ConnHandlers {
 export interface Connection {
   sendInput(data: string | Uint8Array<ArrayBuffer>): void;
   resize(cols: number, rows: number): void;
+  // Reports the colours the backend answers colour queries with; also sent on every connect.
+  sendColors(): void;
   reattach(): void;
   close(): void;
 }
@@ -25,7 +28,7 @@ const CLOSE_KILLED = 4001;
 const RETRY_MIN_MS = 250;
 const RETRY_MAX_MS = 5000;
 
-export function connectSession(id: string, size: () => { cols: number; rows: number }, h: ConnHandlers): Connection {
+export function connectSession(id: string, size: () => { cols: number; rows: number }, h: ConnHandlers, colors: () => TerminalColors): Connection {
   let ws: WebSocket | null = null;
   let closed = false;
   let delay = RETRY_MIN_MS;
@@ -34,14 +37,24 @@ export function connectSession(id: string, size: () => { cols: number; rows: num
 
   const stillExists = () => listSessions().then((list) => list.some((s) => s.id === id), () => true);
 
+  function sendColors() {
+    if (ws?.readyState !== WebSocket.OPEN) return;
+    const { foreground, background, cursor } = colors();
+    ws.send(JSON.stringify({ type: 'colors', foreground, background, cursor }));
+  }
+
   function open() {
     const { cols, rows } = size();
-    const url = new URL(`api/sessions/${encodeURIComponent(id)}/io?cols=${cols}&rows=${rows}`, location.href);
+    // `replies=backend`: this page never answers terminal queries.
+    const url = new URL(`api/sessions/${encodeURIComponent(id)}/io?cols=${cols}&rows=${rows}&replies=backend`, location.href);
     url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
     const s = new WebSocket(url);
     s.binaryType = 'arraybuffer';
     ws = s;
-    s.onopen = () => { delay = RETRY_MIN_MS; };
+    s.onopen = () => {
+      delay = RETRY_MIN_MS;
+      sendColors();
+    };
     s.onmessage = (ev) => {
       if (typeof ev.data !== 'string') return h.onBytes(new Uint8Array(ev.data as ArrayBuffer));
       let m: { type?: string; state?: SessionState; title?: string };
@@ -77,6 +90,7 @@ export function connectSession(id: string, size: () => { cols: number; rows: num
     resize(cols, rows) {
       if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'resize', cols, rows }));
     },
+    sendColors,
     reattach() {
       if (closed || ws) return;
       h.onState({ kind: 'connecting' });

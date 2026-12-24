@@ -1,12 +1,12 @@
 # Protocol
 
-> See also: [README](../README.md) · [features](features.md) · [architecture](architecture.md)
+> See also: [README](../README.md) · [features](features.md) · [architecture](architecture.md) · [agent shells](agent-shells.md)
 
-The plugin backend's own surface (REST + one WebSocket), the rules every request passes, and what the backend sends code-conductor (cc).
+The plugin backend's own surface (REST, one WebSocket, and the tool endpoint cc calls), the rules every request passes, and what the backend sends code-conductor (cc).
 
 ## Request guard
 
-`requestRefusal` (`lib/requestGuard.js`) runs on every WebSocket upgrade and every `/api/*` request except `GET /api/health`.
+`requestRefusal` (`lib/requestGuard.js`) runs on every WebSocket upgrade and every `/api/*` request except `GET /api/health` and `/api/mcp`, which has [its own rule](#tool-calls).
 
 | Rule | Applies to | Refusal |
 |---|---|---|
@@ -24,6 +24,24 @@ The plugin backend's own surface (REST + one WebSocket), the rules every request
 - HTTP refusals are JSON: `{code: 'REQUEST_REFUSED' | 'UNSUPPORTED_MEDIA_TYPE', error}`.
 - **Standalone** (no `CONDUCTOR_URL`): every `/api/*` route but health answers `503 {code: 'HOST_UNAVAILABLE'}` before the guard runs.
 
+## Tool calls
+
+`POST /api/mcp` is the manifest's `mcp.endpoint`: cc calls it directly, not through its proxy, once per tool call. The tools: [agent shells](agent-shells.md#tools).
+
+- **Guard** (`toolCallRefusal`, `lib/requestGuard.js`), all of: `POST`; no `Origin` header at all; `Host` exactly `127.0.0.1:<own port>`; JSON content type.
+
+| Caller | Fails on |
+|---|---|
+| a cross-site page | `Origin`, which browsers send on every `POST` |
+| a page behind cc's proxy | `Host`, which names cc's port |
+| a DNS-rebound page | `Host`, which names its own host |
+
+- Not covered: another local process. It can send exactly cc's request and claim any session id.
+- **Request:** `{tool, arguments, caller: {sessionId, project}, format: 'text' | 'json'}`.
+- **Answer:** `200` for every well-formed call: `{structured}` (`json`), `{text}` (`text`), or the refusal `{error, code, details?}`.
+- **Transport errors** (`{code, error}`): `403 REQUEST_REFUSED`, `415 UNSUPPORTED_MEDIA_TYPE`, `400 INVALID_ARGUMENT` (not JSON, or another shape), `413 INVALID_ARGUMENT` (over `BODY_LIMIT`, `lib/mcpRoute.js`), `503 HOST_UNAVAILABLE` (standalone).
+- When cc hangs up (its deadline, or the caller went away), the call is aborted.
+
 ## REST
 
 All under the plugin root (`/plugins/code-terminal/` inside cc). Bodies are JSON; errors are `{code, error}`.
@@ -32,8 +50,9 @@ All under the plugin root (`/plugins/code-terminal/` inside cc). Bodies are JSON
 |---|---|---|---|
 | `GET /api/health` | — | `200 {ok: true}` | — |
 | `GET /api/projects` | — | `200 {projects: [{name, path, system, remoteId, workspace, worktrees: [{name, path, branch}], terminal}]}` | cc's refusal passed through |
-| `GET /api/sessions` | — | `200 {sessions: [{id, ordinal, project, worktree, state, title}]}` | — |
+| `GET /api/sessions` | — | `200 {sessions: [{id, ordinal, project, worktree, state, title, access, openedBy, name}]}` | — |
 | `POST /api/sessions` | `{project, worktree, cols, rows}` | `201 {id}` | `400 INVALID_ARGUMENT`; `SHELL_SETUP_FAILED`; cc's terminal refusals with cc's status, code and error |
+| `PUT /api/sessions/:id/access` | `{access}` | `200 {access}` | `400 INVALID_ARGUMENT`; `404 SESSION_UNKNOWN` |
 | `DELETE /api/sessions/:id` | — | `204` | `404 SESSION_UNKNOWN` |
 | `GET /api/layouts/:project[?worktree=<name>]` | — | `200 {tree}` (`null` = none saved) | `400 INVALID_ARGUMENT` (unusable name) |
 | `PUT /api/layouts/:project[?worktree=<name>]` | `{tree}` | `204` | `400 INVALID_ARGUMENT`, `400 INVALID_LAYOUT`, `413 LAYOUT_TOO_LARGE` |
@@ -55,6 +74,7 @@ All under the plugin root (`/plugins/code-terminal/` inside cc). Bodies are JSON
 - `state` is one of `{kind: 'running'}`, `{kind: 'exited', code, signal}`, `{kind: 'failed', code, error}`, `{kind: 'ended'}`.
 - `ordinal` numbers a project's shells 1, 2, … in creation order; a number is not reused while the backend runs.
 - `title` is the program's last OSC 0/2 title, capped at `TITLE_MAX_CHARS` (`shared/terminal.js`); the page clamps titles it reads from the stream the same way.
+- `access` is one of `ACCESS_LEVELS` (`shared/terminal.js`); `openedBy` is `user` or `agent` (always `user` for `POST /api/sessions`); `name` is the name an agent gave the shell it opened, else `null`.
 - The plugin's own refusals around cc:
 
 | Status | `code` | When |
@@ -78,7 +98,7 @@ All under the plugin root (`/plugins/code-terminal/` inside cc). Bodies are JSON
 
 ## UI route
 
-The page's query string names the active tab: `?project=<name>` is that project's main checkout, `?project=<name>&worktree=<name>` one of its worktrees. No `project` means no active tab.
+The page's query string names the active tab: `?project=<name>` is that project's main checkout, `?project=<name>&worktree=<name>` one of its worktrees. No `project` means no active tab. Links in tool results add `&shell=<session id>`, which the page ignores.
 
 ### Menu route
 
@@ -93,10 +113,11 @@ The manifest's `menuItems` (`Open terminal`, scopes `project` and `worktree`, pa
 - Untrusted: validated against a fresh `GET api/projects` before any other request is built; an unknown name shows the alert and changes no tab.
 - The URL is replaced (not pushed) with the `?project=&worktree=` route of the active tab before validation.
 
-## Session I/O — `GET /api/sessions/:id/io?cols=N&rows=N` (WebSocket)
+## Session I/O — `GET /api/sessions/:id/io?cols=N&rows=N&replies=backend` (WebSocket)
 
 - Order: request guard → path match → session lookup (unknown id → raw `404` before the upgrade) → attach.
 - `cols`/`rows` (optional) resize the session on attach when valid.
+- `replies=backend` is the page's promise that it never answers a program's terminal queries; the backend then does. Without it the page answers the queries in the output it receives ([architecture](architecture.md#who-answers-terminal-queries)).
 - At most one client per session. A new attach sends the previous client `{type: 'detached'}` and closes it with `4000`.
 - The browser socket's largest message is `BROWSER_MAX_PAYLOAD_BYTES` (`lib/wsGateway.js`).
 
@@ -104,9 +125,10 @@ The manifest's `menuItems` (`Open terminal`, scopes `project` and `worktree`, pa
 
 | Message | When |
 |---|---|
-| text `{type: 'hello', state, title, scrollback}` | first, on attach; the client resets its terminal |
+| text `{type: 'hello', state, title, scrollback, access, openedBy, name}` | first, on attach; the client resets its terminal |
 | binary | the serialized screen and scrollback (in chunks), then live output |
 | text `{type: 'state', state}` | the session's state changed (exit, failure, end) |
+| text `{type: 'access', access}` | the shell's access level changed |
 | text `{type: 'detached'}` | another client attached |
 
 **Browser → backend**
@@ -115,6 +137,7 @@ The manifest's `menuItems` (`Open terminal`, scopes `project` and `worktree`, pa
 |---|---|
 | binary | input bytes; split into messages of at most `UPSTREAM_MAX_MESSAGE_BYTES` before cc; dropped once the session is not running |
 | text `{type: 'resize', cols, rows}` | exactly these keys, integers in `1..PTY_DIM_MAX`; resizes mirror and program |
+| text `{type: 'colors', foreground, background, cursor}` | exactly these keys, each `#rrggbb` or `#rrggbbaa`; the colours the backend reports to programs. The page sends it first on every connect and on every theme change |
 | any other text | dropped and logged, never forwarded (an invalid resize would make cc kill the program) |
 
 | Close code | Meaning |
@@ -138,6 +161,7 @@ The manifest's `menuItems` (`Open terminal`, scopes `project` and `worktree`, pa
 - **Pty probe:** `{project, argv: ['sh', '-c', 'exit 0'], cols: 1, rows: 1}`, closed as soon as it opens.
 - **Shell setup:** one `POST $CONDUCTOR_URL/api/exec` per `(system, remoteId)`: `{project, argv: ['sh', '-c', <shell/install.sh>, 'sh', <base>, <hash>, <file>, <content>, …], timeoutMs}`. The installer rides argv (no stdin staging) and prints `shell=`, `home=`, `base=` lines.
 - **Placement:** `GET $CONDUCTOR_URL/api/projects/:name/location` before each open (no git work); `GET $CONDUCTOR_URL/api/projects` for the listing.
+- **Tool calls:** `GET $CONDUCTOR_URL/api/instances` on every call, to resolve the caller, with its own deadline (`LOOKUP_TIMEOUT_MS`, `lib/ccClient.js`); `GET $CONDUCTOR_URL/api/projects/:name/worktrees` before an agent opens a shell in a worktree, and in the [worktree sweep](architecture.md#worktree-sweep).
 - cc's terminal closing with **1006** and no message (cc exited) → `ended`; `exit` → `exited`; `failed` → `failed`.
 
 ## CSP

@@ -1,18 +1,26 @@
-// A small stand-in for code-conductor: `GET /api/projects`, `POST /api/exec` and the
-// `GET /api/terminal` WebSocket, scripted per test. Injected through `conductorUrl`.
+// A small stand-in for code-conductor: `GET /api/projects` (and a project's worktrees), `GET /api/instances`,
+// `POST /api/exec` and the `GET /api/terminal` WebSocket, scripted per test. Injected through `conductorUrl`.
 import { execFile } from 'node:child_process';
 import http from 'node:http';
 import { WebSocketServer } from 'ws';
 
-export async function startFakeCc({ projects = [], exec, terminal } = {}) {
+export async function startFakeCc({ projects = [], instances = [], exec, terminal } = {}) {
   const fake = {
     projects,
+    // Rows of `GET /api/instances` (see `instanceRow`).
+    instances,
+    // Worktree rows per project name; one set to `{status, body}` is a refusal.
+    worktrees: {},
+    // While set, every REST request but `/api/exec` is answered with it: {status, body}.
+    refuseAll: null,
+    // `METHOD /path` of every REST request.
+    requests: [],
     // Every `/api/terminal` upgrade: {headers, spec}.
     opens: [],
     // Every accepted terminal: {spec, ws, input: Buffer[], control: object[], closed}.
     terminals: [],
     execs: [],
-    // (spec, req) → {refuse: {status, body}} | undefined (accept).
+    // (spec, req) → {refuse: {status, body}} | undefined (accept), or a promise of it.
     terminal: terminal ?? (() => undefined),
     // (body) → Promise<{status, body}>; default: run argv for real.
     exec: exec ?? runForReal,
@@ -22,6 +30,16 @@ export async function startFakeCc({ projects = [], exec, terminal } = {}) {
 
   const server = http.createServer(async (req, res) => {
     const send = (status, body) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
+    fake.requests.push(`${req.method} ${req.url}`);
+    if (fake.refuseAll && req.url !== '/api/exec') return send(fake.refuseAll.status, fake.refuseAll.body);
+    if (req.method === 'GET' && req.url === '/api/instances') return send(200, fake.instances);
+    const wts = /^\/api\/projects\/([^/]+)\/worktrees$/.exec(req.url);
+    if (req.method === 'GET' && wts) {
+      const name = decodeURIComponent(wts[1]);
+      if (!fake.projects.some((p) => p.name === name)) return send(404, { error: `project '${name}' not found`, code: 'PROJECT_UNKNOWN' });
+      const rows = fake.worktrees[name] ?? [];
+      return Array.isArray(rows) ? send(200, rows) : send(rows.status, rows.body);
+    }
     if (req.method === 'GET' && req.url === '/api/projects') return send(200, fake.projects);
     const loc = /^\/api\/projects\/([^/]+)\/location$/.exec(req.url);
     if (req.method === 'GET' && loc) {
@@ -40,12 +58,12 @@ export async function startFakeCc({ projects = [], exec, terminal } = {}) {
     send(404, { error: 'not found' });
   });
 
-  server.on('upgrade', (req, socket, head) => {
+  server.on('upgrade', async (req, socket, head) => {
     socket.on('error', () => {});
     const u = new URL(req.url, 'http://x');
     const spec = JSON.parse(u.searchParams.get('spec') ?? 'null');
     fake.opens.push({ headers: req.headers, spec });
-    const verdict = fake.terminal(spec, req);
+    const verdict = await fake.terminal(spec, req);
     if (verdict?.refuse) {
       const json = JSON.stringify(verdict.refuse.body);
       socket.end(`HTTP/1.1 ${verdict.refuse.status} ${http.STATUS_CODES[verdict.refuse.status]}\r\n`
@@ -87,4 +105,9 @@ export function runForReal(body) {
 
 export function projectRow(name, { system = 'local', remoteId = null, path = `/projects/${name}`, worktrees = [], workspace } = {}) {
   return { name, path, system, remoteId, worktrees, ...(workspace === undefined ? {} : { workspace }) };
+}
+
+// A live session as cc lists it. `worktree` is a worktree name, or null for the main checkout.
+export function instanceRow(sessionId, project, worktree = null, { mode = 'default', status = 'turn' } = {}) {
+  return { id: `i-${sessionId}`, sessionId, project, mode, status, worktree: worktree === null ? null : { worktreeName: worktree, branch: worktree } };
 }

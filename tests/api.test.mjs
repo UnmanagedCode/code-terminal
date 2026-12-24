@@ -68,3 +68,24 @@ test('GET /api/projects carries each project\'s workspace, or null', async () =>
     assert.deepEqual(projects.map((p) => [p.name, p.workspace]), [['alpha', 'team'], ['beta', null]]);
   });
 });
+
+test('PUT access sets one of the three levels, and refuses anything else', async () => {
+  await withPlugin([projectRow('alpha')], async ({ plugin }) => {
+    const id = await open(plugin, 'alpha', null);
+    const row = async () => (await api(plugin.port, 'GET', '/api/sessions')).json.sessions[0];
+    const { access, openedBy, name } = await row();
+    assert.deepEqual({ access, openedBy, name }, { access: 'private', openedBy: 'user', name: null });
+    for (const level of ['read', 'type', 'private']) {
+      const r = await api(plugin.port, 'PUT', `/api/sessions/${id}/access`, { access: level });
+      assert.deepEqual([r.status, r.json], [200, { access: level }]);
+      assert.equal((await row()).access, level);
+    }
+    for (const body of [{ access: 'all' }, {}, { access: ['type'] }]) {
+      const r = await api(plugin.port, 'PUT', `/api/sessions/${id}/access`, body);
+      assert.deepEqual([r.status, r.json.code], [400, 'INVALID_ARGUMENT']);
+    }
+    const gone = await api(plugin.port, 'PUT', '/api/sessions/nope/access', { access: 'type' });
+    assert.deepEqual([gone.status, gone.json.code], [404, 'SESSION_UNKNOWN']);
+    assert.equal((await row()).access, 'private');
+  });
+});

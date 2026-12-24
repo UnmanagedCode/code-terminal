@@ -14,6 +14,7 @@ import { ExtraKeys } from './ExtraKeysBar';
 import { keySequence, Modifiers, type ExtraKeyId } from './extraKeys';
 import { attachClipboardKeys } from './keys';
 import { activateLink, linkTip, type LinkTip } from './links';
+import { silenceQueryReplies } from './queryReplies';
 import { connectSession, type ConnState, type Connection } from './socket';
 import { disableTextAssist } from './softKeyboard';
 import { attachTouchInput, type TouchInput } from './touchInput';
@@ -94,7 +95,9 @@ export function TerminalPane({ checkout, pane, focused, onFocus, onSplit, onClos
       setSize({ cols: t.cols, rows: t.rows });
       return { cols: t.cols, rows: t.rows };
     };
+    const isReply = silenceQueryReplies(t);
     t.onData((d) => {
+      if (isReply(d)) return;
       // A pending bare-Backspace DEL goes out first, so it lands before these bytes.
       touchInput.current?.flush();
       if (touchInput.current?.sendingBare) {
@@ -123,7 +126,7 @@ export function TerminalPane({ checkout, pane, focused, onFocus, onSplit, onClos
         },
         onBytes: (d) => t.write(d),
         onState: setState,
-      });
+      }, terminalTheme);
     });
     const ro = new ResizeObserver(() => {
       if (!conn.current) return;
@@ -135,7 +138,10 @@ export function TerminalPane({ checkout, pane, focused, onFocus, onSplit, onClos
       }
     });
     if (host.current) ro.observe(host.current);
-    const offTheme = onThemeChange(() => { t.options.theme = terminalTheme(); });
+    const offTheme = onThemeChange(() => {
+      t.options.theme = terminalTheme();
+      conn.current?.sendColors();
+    });
     return () => {
       disposed = true;
       ro.disconnect();

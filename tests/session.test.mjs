@@ -1,40 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { EventEmitter } from 'node:events';
 import xtermHeadless from '@xterm/headless';
 import {
   Session, SCROLLBACK_LINES, CLIENT_HIGH_WATER_BYTES, MIRROR_HIGH_WATER_BYTES, UPSTREAM_MAX_MESSAGE_BYTES, CLOSE_DETACHED, CLOSE_KILLED,
 } from '../lib/session.js';
-import { quietLog, until } from './helpers.mjs';
+import { StubSocket, quietLog, until } from './helpers.mjs';
 
-// A socket double with the `ws` surface Session uses. Send callbacks are held
-// until `flush()`, so a test decides when bytes count as written.
-class StubSocket extends EventEmitter {
-  constructor() {
-    super();
-    this.sent = [];
-    this.pending = [];
-    this.paused = false;
-    this.closed = null;
-    this.autoFlush = true;
-  }
-  send(data, opts, cb) {
-    const binary = typeof opts === 'object' ? opts.binary !== false : true;
-    this.sent.push({ data: Buffer.isBuffer(data) ? Buffer.from(data) : data, binary: binary && typeof data !== 'string' });
-    if (cb) { if (this.autoFlush) queueMicrotask(cb); else this.pending.push(cb); }
-  }
-  flush() { for (const cb of this.pending.splice(0)) cb(); }
-  pause() { this.paused = true; }
-  resume() { this.paused = false; }
-  close(code) { this.closed = code ?? 1000; this.emit('close', this.closed); }
-  terminate() { this.close(1006); }
-  binaryOut() { return Buffer.concat(this.sent.filter((s) => s.binary).map((s) => s.data)); }
-  textOut() { return this.sent.filter((s) => !s.binary).map((s) => JSON.parse(s.data)); }
-}
-
-function newSession({ cols = 40, rows = 10 } = {}) {
+function newSession({ cols = 40, rows = 10, ...rest } = {}) {
   const upstream = new StubSocket();
-  const s = new Session({ id: 'id-1', project: 'alpha', worktree: null, upstream, cols, rows, log: quietLog });
+  const s = new Session({ id: 'id-1', project: 'alpha', worktree: null, upstream, cols, rows, log: quietLog, ...rest });
   return { s, upstream };
 }
 
@@ -128,7 +102,8 @@ test('an invalid resize or any other text from the browser is never forwarded up
   const before = upstream.sent.length;
   for (const m of [
     { type: 'resize', cols: 0, rows: 10 }, { type: 'resize', cols: 4097, rows: 10 }, { type: 'resize', cols: 1.5, rows: 10 },
-    { type: 'resize', cols: '80', rows: 10 }, { type: 'resize', cols: 80 }, { type: 'kill' }, 'not json',
+    { type: 'resize', cols: '80', rows: 10 }, { type: 'resize', cols: 80 }, { type: 'kill' }, 'not json', 'null', '[]',
+    { type: 'colors', foreground: '#000000', background: 'red', cursor: '#000000' },
   ]) {
     client.emit('message', Buffer.from(typeof m === 'string' ? m : JSON.stringify(m)), false);
   }
@@ -167,22 +142,40 @@ test('a backed-up upstream pauses browser input until it drains', async () => {
   s.kill();
 });
 
-test("the mirror's own query replies never reach the upstream, as binary or text", async () => {
-  const { s, upstream } = newSession();
-  output(upstream, '\x1b[c\x1b[6n\x1b[>c');
-  // The snapshot is taken after the mirror has parsed everything before it, queries included.
-  await attached(s, { cols: 40, rows: 10 });
-  assert.deepEqual(upstream.sent, [{ data: JSON.stringify({ type: 'resize', cols: 40, rows: 10 }), binary: false }],
-    'the upstream got the attach resize and nothing else');
-  s.kill();
-});
-
 test('a killed session closes its client with 4001', async () => {
   const { s } = newSession();
   const client = await attached(s);
   s.kill();
   assert.equal(client.closed, CLOSE_KILLED);
   assert.equal(CLOSE_KILLED, 4001);
+  assert.deepEqual(s.state, { kind: 'ended' });
+});
+
+test('hello tells the page who opened the shell, its name and its access', async () => {
+  const { s } = newSession({ openedBy: 'agent', name: 'dev server' });
+  const client = await attached(s);
+  const { access, openedBy, name } = client.textOut().find((m) => m.type === 'hello');
+  assert.deepEqual({ access, openedBy, name }, { access: 'type', openedBy: 'agent', name: 'dev server' });
+  s.kill();
+});
+
+test('the attached page hears each access change once, and nothing when the level stays', async () => {
+  const { s } = newSession();
+  const client = await attached(s);
+  s.setAccess('read');
+  s.setAccess('read');
+  s.setAccess('private');
+  assert.deepEqual(client.textOut().filter((m) => m.type === 'access'), [{ type: 'access', access: 'read' }, { type: 'access', access: 'private' }]);
+  s.kill();
+});
+
+test('a flush waiting when the session is killed still resolves', async () => {
+  const { s, upstream } = newSession();
+  output(upstream, 'x'.repeat(100_000));
+  const flushed = s.flush();
+  s.kill();
+  await flushed;
+  await s.flush();
 });
 
 test('output the mirror has not parsed yet pauses the upstream past MIRROR_HIGH_WATER_BYTES with no client, and resumes once parsed', async () => {

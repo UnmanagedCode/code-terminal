@@ -2,6 +2,7 @@
 // each token is resolved to rgb by painting one canvas pixel. ANSI 0-15 keep
 // xterm's defaults.
 import type { ITheme } from '@xterm/xterm';
+import { FALLBACK_COLORS, type TerminalColors } from '../../../shared/terminal.js';
 
 export const TERMINAL_FONT = '"Geist Mono Variable", ui-monospace, SFMono-Regular, Menlo, monospace';
 
@@ -24,14 +25,14 @@ function resolver() {
   };
 }
 
-export function terminalTheme(): ITheme {
+export function terminalTheme(): ITheme & TerminalColors {
   const color = resolver();
-  const dark = document.documentElement.classList.contains('dark');
-  const background = color('--background', dark ? '#1b1917' : '#fdfcfb');
+  const fallback = document.documentElement.classList.contains('dark') ? FALLBACK_COLORS.dark : FALLBACK_COLORS.light;
+  const background = color('--background', fallback.background);
   return {
     background,
-    foreground: color('--foreground', dark ? '#f2f1f0' : '#1f1b18'),
-    cursor: color('--primary', '#d9714f'),
+    foreground: color('--foreground', fallback.foreground),
+    cursor: color('--primary', fallback.cursor),
     cursorAccent: background,
     selectionBackground: color('--ring', '#d9714f80'),
   };

@@ -13,9 +13,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-// The cc commit whose `GET /api/terminal` and plugin manifest rules (`menuItems`) this plugin is built against;
-// it must also pass `CONDUCTOR_PLUGIN_DATA_DIR` to the plugin backend.
-export const CC_COMMIT = '32f0b60d';
+// The cc commit whose `GET /api/terminal` and plugin manifest rules (`menuItems`, typed `mcp` tools) this plugin is
+// built against; it must also pass `CONDUCTOR_PLUGIN_DATA_DIR` to the plugin backend.
+export const CC_COMMIT = '2ed1af2e';
 export const PLUGIN_ID = 'code-terminal';
 const BOOT_TIMEOUT_MS = 240_000;
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -62,6 +62,9 @@ export async function startScratchCc({ log = (m) => console.error(`[scratch-cc] 
   const ccDir = path.join(tmp, 'cc');
   const home = path.join(tmp, 'home');
   fs.mkdirSync(home);
+  // An idle session: the fake CLI starts and says nothing.
+  const scenario = path.join(tmp, 'fake-claude-scenario.json');
+  fs.writeFileSync(scenario, '{}');
 
   log(`cloning cc at ${CC_COMMIT} into ${ccDir}`);
   sh('git', ['clone', '-q', '--no-hardlinks', ccSource, ccDir]);
@@ -72,6 +75,8 @@ export async function startScratchCc({ log = (m) => console.error(`[scratch-cc] 
   const env = {
     PATH: process.env.PATH, HOME: home, USER: process.env.USER ?? os.userInfo().username, LANG: 'C.UTF-8', TERM: 'xterm-256color',
     PORT: String(port), CC_ISOLATED_ROOT: tmp, ORCH_DISABLE_MCP_AUTOREGISTER: '1',
+    // Sessions run cc's fake CLI, never a real one.
+    CLAUDE_BIN: `node ${path.join(ccDir, 'tests/fake-claude.mjs')}`, FAKE_CLAUDE_SCENARIO: scenario,
   };
   const logFile = path.join(tmp, 'cc.log');
   const out = fs.openSync(logFile, 'a');
@@ -175,6 +180,18 @@ export async function addProviderProject(scratch, { system, name, args = [] }) {
   fs.mkdirSync(path.dirname(systemPath), { recursive: true });
   await scratch.api('POST', '/api/projects', { name, system, systemPath, noProjectConventions: true });
   return systemPath;
+}
+
+// Starts a session through cc and resolves its row once it has a session id.
+export async function startSession(scratch, body) {
+  const { id } = await scratch.api('POST', '/api/instances', body);
+  const end = Date.now() + 30_000;
+  for (;;) {
+    const row = (await scratch.api('GET', '/api/instances')).find((r) => r.id === id);
+    if (row?.sessionId) return row;
+    if (Date.now() > end) throw new Error(`session ${id} got no session id: ${JSON.stringify(row)}`);
+    await new Promise((r) => setTimeout(r, 100));
+  }
 }
 
 // Creates worktree `name` of `project` through cc's MCP `create_worktree`, giving
