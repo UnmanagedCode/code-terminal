@@ -1,5 +1,6 @@
 // The extra-keys bar's catalog, the bytes each key sends, and the Ctrl/Alt modifier
 // state machine. Pure: no React, no DOM.
+import { ctrlChar, cursorKeySequence } from '../../../shared/terminalInput.js';
 
 export type ExtraKeyId = 'esc' | 'tab' | 'ctrl' | 'alt' | 'tilde' | 'pipe' | 'slash' | 'dash' | 'left' | 'up' | 'down' | 'right';
 export type ExtraKey = { id: ExtraKeyId; label: string; name: string; kind: 'mod' | 'key' };
@@ -25,7 +26,7 @@ const ARROW: Partial<Record<ExtraKeyId, string>> = { up: 'A', down: 'B', right: 
 // The bytes a key sends; arrows follow the terminal's application-cursor mode (DECCKM).
 export function keySequence(id: ExtraKeyId, appCursor: boolean): string {
   const arrow = ARROW[id];
-  if (arrow) return `${appCursor ? '\x1bO' : '\x1b['}${arrow}`;
+  if (arrow) return cursorKeySequence(arrow, appCursor);
   const lit = LITERAL[id];
   if (lit === undefined) throw new Error(`no byte sequence for key ${id}`);
   return lit;
@@ -34,13 +35,6 @@ export function keySequence(id: ExtraKeyId, appCursor: boolean): string {
 export type ModifierFlags = { ctrl: boolean; alt: boolean };
 
 const ARROW_SEQ = /^\x1b[[O]([ABCD])$/;
-
-function ctrlChar(ch: string): string {
-  if (ch === ' ') return '\x00';
-  if (ch === '?') return '\x7f';
-  if (/^[a-zA-Z@[\\\]^_]$/.test(ch)) return String.fromCharCode(ch.charCodeAt(0) & 0x1f);
-  return ch;
-}
 
 // Applies Ctrl/Alt to one keystroke's data. null: the data is not a keystroke (a terminal
 // report such as a DSR reply, mouse report, focus event or bracketed paste, or empty data) and must pass
