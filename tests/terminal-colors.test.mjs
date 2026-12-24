@@ -34,8 +34,14 @@ test('a translucent cursor is reported as it shows over the background', async (
 
 test('palette queries answer xterm\'s default 256 colours', async () => {
   const { ask } = setup();
-  assert.equal(await ask('\x1b]4;1;?;15;?;16;?;110;?;231;?;232;?;255;?\x07'),
-    reply('4;1', '#cc0000') + reply('4;15', '#eeeeec') + reply('4;16', '#000000') + reply('4;110', '#87afd7') + reply('4;231', '#ffffff') + reply('4;232', '#080808') + reply('4;255', '#eeeeee'));
+  const expected = {
+    1: '#cc0000', 15: '#eeeeec', // named
+    16: '#000000', 231: '#ffffff', // the cube's ends
+    24: '#005f87', 67: '#5f87af', 110: '#87afd7', 153: '#afd7ff', 190: '#d7ff00', 197: '#ff005f', // every level in every channel
+    232: '#080808', 255: '#eeeeee', // the grey ramp's ends
+  };
+  for (const [index, color] of Object.entries(expected)) assert.equal(await ask(`\x1b]4;${index};?\x07`), reply(`4;${index}`, color), index);
+  assert.equal(await ask('\x1b]4;1;?;232;?\x07'), reply('4;1', '#cc0000') + reply('4;232', '#080808'), 'two in one query');
   assert.equal(await ask('\x1b]4;256;?;x;?\x07'), '');
 });
 
