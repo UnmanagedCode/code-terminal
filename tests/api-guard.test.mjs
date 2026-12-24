@@ -110,3 +110,14 @@ test('no API response grants cross-site read access (no Access-Control-Allow-Ori
     }
   });
 });
+
+test('a cross-site or non-JSON PUT of an access level changes nothing', async () => {
+  await withPlugin(async ({ plugin }) => {
+    const { id } = (await api(plugin.port, 'POST', '/api/sessions', { project: 'alpha', worktree: null, cols: 80, rows: 24 })).json;
+    for (const v of hostileVariants(plugin.port)) {
+      const r = await request(plugin.port, { method: 'PUT', path: `/api/sessions/${id}/access`, headers: v.headers, body: { access: 'type' } });
+      assert.equal(r.status, v.status ?? 403, v.why);
+    }
+    assert.equal((await api(plugin.port, 'GET', '/api/sessions')).json.sessions[0].access, 'private');
+  });
+});

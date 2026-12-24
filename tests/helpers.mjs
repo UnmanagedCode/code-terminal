@@ -1,6 +1,7 @@
 // Shared test plumbing: a plugin backend wired to a fake cc, and raw HTTP/upgrade
 // requests with full control over Host and Origin.
 import fs from 'node:fs';
+import { EventEmitter } from 'node:events';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -71,8 +72,8 @@ export function upgrade(port, p, headers) {
 }
 
 // Attach a browser-side client to a session, collecting what arrives.
-export async function attach(port, id, { cols = 80, rows = 24, headers = { host: CC_HOST, origin: CC_ORIGIN } } = {}) {
-  const r = await upgrade(port, `/api/sessions/${id}/io?cols=${cols}&rows=${rows}`, headers);
+export async function attach(port, id, { cols = 80, rows = 24, query = '', headers = { host: CC_HOST, origin: CC_ORIGIN } } = {}) {
+  const r = await upgrade(port, `/api/sessions/${id}/io?cols=${cols}&rows=${rows}${query}`, headers);
   if (r.status !== 101) return r;
   const client = { ws: r.ws, status: 101, text: [], bytes: [], closed: null };
   r.ws.on('message', (data, isBinary) => {
@@ -82,6 +83,31 @@ export async function attach(port, id, { cols = 80, rows = 24, headers = { host:
   r.ws.on('close', (code) => { client.closed = code; });
   client.output = () => Buffer.concat(client.bytes).toString('utf8');
   return client;
+}
+
+// A socket double with the `ws` surface Session uses. Send callbacks are held
+// until `flush()`, so a test decides when bytes count as written.
+export class StubSocket extends EventEmitter {
+  constructor() {
+    super();
+    this.sent = [];
+    this.pending = [];
+    this.paused = false;
+    this.closed = null;
+    this.autoFlush = true;
+  }
+  send(data, opts, cb) {
+    const binary = typeof opts === 'object' ? opts.binary !== false : true;
+    this.sent.push({ data: Buffer.isBuffer(data) ? Buffer.from(data) : data, binary: binary && typeof data !== 'string' });
+    if (cb) { if (this.autoFlush) queueMicrotask(cb); else this.pending.push(cb); }
+  }
+  flush() { for (const cb of this.pending.splice(0)) cb(); }
+  pause() { this.paused = true; }
+  resume() { this.paused = false; }
+  close(code) { this.closed = code ?? 1000; this.emit('close', this.closed); }
+  terminate() { this.close(1006); }
+  binaryOut() { return Buffer.concat(this.sent.filter((s) => s.binary).map((s) => s.data)); }
+  textOut() { return this.sent.filter((s) => !s.binary).map((s) => JSON.parse(s.data)); }
 }
 
 // Poll `fn` until it returns truthy; fails after `ms`.
