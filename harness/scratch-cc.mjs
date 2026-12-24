@@ -194,6 +194,16 @@ export async function startSession(scratch, body) {
   }
 }
 
+// A tool call through cc, as an agent's session makes it: the result, or cc's refusal `{ok: false, code, …}`.
+export async function useTool(scratch, sessionId, tool, args = {}) {
+  const res = await fetch(`${scratch.url}/mcp/${sessionId}/tools/${PLUGIN_ID}__${tool}`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(args),
+  });
+  const body = await res.json();
+  if (res.status !== 200) throw new Error(`${tool} answered ${res.status}: ${JSON.stringify(body)}`);
+  return body;
+}
+
 // Creates worktree `name` of `project` through cc's MCP `create_worktree`, giving
 // the project a first commit when it has none; returns {name, path}.
 export async function createWorktree(scratch, project, name) {
