@@ -1,12 +1,16 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { Pane } from './layout/tree';
+import type { PaneShell } from './terminal/TerminalPane';
+
+// What the pane knows of its shell: a running shell of the user's, unless a test says otherwise.
+let shellOf: (pane: Pane) => PaneShell | null = () => ({ openedBy: 'user', name: null, running: true });
 
 // The pane's own behaviour is TerminalPane.test.tsx's; here it only needs a Close and a name.
 vi.mock('./terminal/TerminalPane', () => ({
-  TerminalPane: ({ pane, checkout, onClose }: { pane: Pane; checkout: { project: string; worktree: string | null }; onClose(): void }) => (
-    <section aria-label={`pane ${pane.id}`} data-checkout={`${checkout.project}/${checkout.worktree ?? ''}`}>
-      <button type="button" onClick={onClose}>{`Close ${pane.id}`}</button>
+  TerminalPane: ({ pane, checkout, focused, onClose }: { pane: Pane; focused: boolean; checkout: { project: string; worktree: string | null }; onClose(shell: PaneShell | null): void }) => (
+    <section aria-label={`pane ${pane.id}`} data-focused={focused} data-checkout={`${checkout.project}/${checkout.worktree ?? ''}`}>
+      <button type="button" onClick={() => onClose(shellOf(pane))}>{`Close ${pane.id}`}</button>
     </section>
   ),
 }));
@@ -18,6 +22,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   history.replaceState(null, '', '/');
   localStorage.clear();
+  shellOf = () => ({ openedBy: 'user', name: null, running: true });
 });
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
@@ -35,7 +40,7 @@ const project = (name: string, worktrees: string[] = [], terminal: unknown = { s
   worktrees: worktrees.map((w) => ({ name: w, path: `/w/${w}`, branch: null })),
 });
 const info = (id: string, ordinal: number, worktree: string | null = null, kind = 'running') =>
-  ({ id, ordinal, project: 'alpha', worktree, state: { kind }, title: '' });
+  ({ id, ordinal, project: 'alpha', worktree, state: { kind }, title: '', access: 'private', openedBy: 'user', name: null });
 
 type Call = { url: string; init: RequestInit };
 type HostOpts = {
@@ -756,4 +761,141 @@ test.each([
   expect(await screen.findByRole('region', { name: 'pane p1' })).toBeTruthy();
   await waitFor(() => expect(screen.queryByRole('tab', { name: 'alpha/other' })).toBeNull());
   await settledCancelled(g, calls);
+});
+
+// Shells agents opened.
+const agent = (id: string, ordinal: number, name: string, worktree: string | null = null, kind = 'running') =>
+  ({ ...info(id, ordinal, worktree, kind), access: 'type', openedBy: 'agent', name });
+const AGENT_TEXT = /An agent opened/;
+const layoutPuts = (calls: Call[]) => puts(calls).filter((c) => c.url.startsWith('api/layouts/'));
+const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+
+// Invariant: a page with only the user's shells is exactly today's.
+test('without agent shells there is no notice, count, menu item, and nothing about agents in the close dialog', async () => {
+  const calls = host({ layouts: { 'api/layouts/alpha': p1 }, listed: [info(S1, 1), info(S3, 2)] });
+  at('?project=alpha');
+  render(<App />);
+  await screen.findByText(/1 shell in this checkout is not in this layout/);
+  await waitFor(() => expect(listings(calls)).toBeGreaterThan(0));
+  fireEvent.click(screen.getByRole('button', { name: 'Actions for alpha' }));
+  expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Close', 'Copy name']);
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Close' }));
+  expect((await screen.findByRole('dialog')).textContent).toContain('2 running shells will be killed.');
+  expect(document.body.textContent).not.toMatch(/agent/i);
+});
+
+// Invariant: the notice only tells; tabs and layouts change when the user asks.
+test('a notice for a checkout without a tab changes nothing until Show, which opens the tab, adds one pane and no shell', async () => {
+  const calls = host({ layouts: { 'api/layouts/alpha': p1 }, listed: [info(S1, 1), agent(S3, 2, 'dev server', 'feat')] });
+  at('?project=alpha');
+  render(<App />);
+  const notice = await screen.findByText(AGENT_TEXT);
+  expect(notice.textContent).toBe('An agent opened “dev server” in alpha/feat · Agents can type');
+  await screen.findByRole('region', { name: 'pane p1' });
+  expect(screen.getAllByRole('tab').length).toBe(1);
+  window.dispatchEvent(new Event('pagehide'));
+  expect(layoutPuts(calls)).toEqual([]);
+  fireEvent.click(screen.getByRole('button', { name: 'Show' }));
+  await waitFor(() => expect(selected('alpha/feat')).toBe(true));
+  await waitFor(() => expect(screen.getAllByRole('region').length).toBe(1));
+  expect(screen.queryByText(AGENT_TEXT)).toBeNull();
+  window.dispatchEvent(new Event('pagehide'));
+  const [put] = layoutPuts(calls);
+  expect(put.url).toBe('api/layouts/alpha?worktree=feat');
+  expect(JSON.parse(put.init.body as string).tree).toMatchObject({ kind: 'pane', sessionId: S3 });
+  expect(posts(calls)).toEqual([]);
+});
+
+// Invariant: a shell has at most one pane, however often it is shown.
+test('two Shows of the same shell add one pane', async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  host({ listed: [agent(S3, 1, 'dev', 'feat')] });
+  const real = globalThis.fetch;
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === 'api/layouts/alpha?worktree=feat' && !init?.body) await gate;
+    return real(url, init);
+  }));
+  render(<App />);
+  const show = await screen.findByRole('button', { name: 'Show' });
+  fireEvent.click(show);
+  fireEvent.click(show);
+  await act(async () => { release(); });
+  await waitFor(() => expect(screen.getAllByRole('region').length).toBe(1));
+  await settle();
+  expect(screen.getAllByRole('region').length).toBe(1);
+});
+
+// Invariant: a shown pane keeps the focus the tab switch would give the first pane.
+test('Show in another tab adds the pane beside that tab\'s panes, focused', async () => {
+  const calls = host({ layouts: { 'api/layouts/alpha?worktree=feat': p2 }, listed: [info(S2, 1, 'feat'), agent(S3, 2, 'dev', 'feat')] });
+  at('?project=alpha');
+  render(<App />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Show' }));
+  await waitFor(() => expect(screen.getAllByRole('region').length).toBe(2));
+  await settle();
+  expect(screen.getAllByRole('region').map((r) => r.dataset.focused)).toEqual(['false', 'true']);
+  window.dispatchEvent(new Event('pagehide'));
+  expect(JSON.parse(layoutPuts(calls)[0].init.body as string).tree).toMatchObject({ kind: 'split', a: p2, b: { sessionId: S3 } });
+});
+
+// Invariant: a narrow page stacks a shown shell, a wide one puts it beside.
+test.each([[true, 'row'], [false, 'col']])('Show on a page at least 40rem wide (%s) splits as %s', async (matches, dir) => {
+  vi.stubGlobal('matchMedia', (q: string) => ({ matches: q === '(min-width: 40rem)' && matches, addEventListener() {}, removeEventListener() {} }));
+  const calls = host({ layouts: { 'api/layouts/alpha': p1 }, listed: [info(S1, 1), agent(S3, 2, 'dev')] });
+  at('?project=alpha');
+  render(<App />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Show' }));
+  await waitFor(() => expect(screen.getAllByRole('region').length).toBe(2));
+  window.dispatchEvent(new Event('pagehide'));
+  expect(JSON.parse(layoutPuts(calls)[0].init.body as string).tree.dir).toBe(dir);
+});
+
+// Invariant: a dismissed shell stays findable: counted on its tab and offered in the tab's menu.
+test('a dismissed shell is still counted on its tab, and the menu\'s Show gives it a pane', async () => {
+  host({ layouts: { 'api/layouts/alpha': p1 }, listed: [info(S1, 1), agent(S3, 2, 'dev')] });
+  at('?project=alpha');
+  render(<App />);
+  await screen.findByText(AGENT_TEXT);
+  fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+  expect(screen.queryByText(AGENT_TEXT)).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Actions for alpha, 1 agent shell not shown' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Show 1 agent shell' }));
+  await waitFor(() => expect(screen.getAllByRole('region').length).toBe(2));
+  expect(screen.getByRole('button', { name: 'Actions for alpha' })).toBeTruthy();
+});
+
+// Invariant: pressing the notice's buttons keeps focus where it is; a keyboard user is not dropped on the page's body.
+test('the notice\'s buttons do not take focus by mouse, and after the last keyboard dismissal the active tab has it', async () => {
+  host({ layouts: { 'api/layouts/alpha': p1 }, listed: [info(S1, 1), agent(S3, 2, 'dev')] });
+  at('?project=alpha');
+  render(<App />);
+  const dismiss = await screen.findByRole('button', { name: 'Dismiss' });
+  expect(fireEvent.mouseDown(dismiss)).toBe(false);
+  expect(fireEvent.mouseDown(screen.getByRole('button', { name: 'Show' }))).toBe(false);
+  dismiss.focus();
+  fireEvent.click(dismiss);
+  expect(document.activeElement).toBe(screen.getByRole('tab', { name: 'alpha' }));
+});
+
+// Invariant: an empty layout never claims there are no shells while agents opened some, and an agent's shell is not in the user's banner.
+test('an empty checkout with agent shells says so, with Show and New shell', async () => {
+  host({ listed: [agent(S2, 1, 'one'), agent(S3, 2, 'two', null, 'exited')] });
+  at('?project=alpha');
+  render(<App />);
+  const text = await screen.findByText('No shell shown in alpha. Agents opened 2 here.');
+  expect(screen.queryByText(/No shells in alpha yet/)).toBeNull();
+  expect(screen.queryByText(/not in this layout/)).toBeNull();
+  const empty = within(text.parentElement!);
+  expect(empty.getByRole('button', { name: 'New shell' })).toBeTruthy();
+  fireEvent.click(empty.getByRole('button', { name: 'Show' }));
+  await waitFor(() => expect(screen.getAllByRole('region').length).toBe(2));
+});
+
+// Invariant: an agent's name is text wherever the page shows it.
+test('markup in an agent\'s shell name is text in the notice', async () => {
+  host({ listed: [agent(S3, 1, '<img src=x>')] });
+  render(<App />);
+  expect((await screen.findByText(AGENT_TEXT)).textContent).toContain('“<img src=x>”');
+  expect(document.querySelector('img')).toBeNull();
 });

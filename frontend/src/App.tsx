@@ -2,6 +2,8 @@
 // Route state is `?project=<name>[&worktree=<name>]`; layouts persist per checkout on the backend.
 // code-conductor's row menus arrive as `?ccProject=&ccWorktree=` and are turned into that route.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { AgentNotice } from './agents/AgentNotice';
+import { useAgentShells } from './agents/useAgentShells';
 import * as api from './api';
 import { availabilityNote, checkoutKey, checkoutLabel, checkoutPresence, goneReason, sameCheckout, type Checkout } from './checkout';
 import { ConfirmDialog } from './dialog/ConfirmDialog';
@@ -15,10 +17,12 @@ import { TabBar } from './tabs/TabBar';
 import { useTabShortcuts } from './tabs/useTabShortcuts';
 import { useTabs } from './tabs/useTabs';
 import { TerminalPane } from './terminal/TerminalPane';
-import type { ProjectInfo } from './api';
+import type { ProjectInfo, SessionInfo } from './api';
 
 // A new session's size until its pane attaches with the real one.
 const INITIAL_SIZE = { cols: 80, rows: 24 };
+// Narrower than this, a shown shell goes below the focused pane: two side by side would be unusable.
+const SIDE_BY_SIDE_QUERY = '(min-width: 40rem)';
 
 type Confirm = { checkouts: Checkout[]; running: number | null };
 
@@ -72,7 +76,9 @@ export function App() {
   const activeKey = active ? checkoutKey(active) : null;
   useEffect(() => {
     if (!active) return;
-    ensureLayout(active).then((t) => {
+    ensureLayout(active).then(() => {
+      // The layout as it is now: a shell shown meanwhile has a pane, and its focus.
+      const t = layouts.ref.current[checkoutKey(active)] ?? null;
       const f = focusedRef.current[checkoutKey(active)];
       if (!f || !panes(t).some((p) => p.id === f)) setFocus(active, panes(t)[0]?.id ?? null);
     }, report);
@@ -81,13 +87,17 @@ export function App() {
   const activate = useCallback((index: number) => dispatch({ type: 'activateIndex', index }), [dispatch]);
   const tabCount = useCallback(() => tabsRef.current.open.length, [tabsRef]);
 
-  // Puts `pane` next to the focused pane of `c` (or as its only pane), and focuses it.
+  // Puts `pane` next to the focused pane of `c` (or as its only pane), unless its
+  // shell has a pane by then, and focuses the shell's pane.
   const place = useCallback(async (c: Checkout, pane: Pane) => {
     const tree = await ensureLayout(c);
     const at = tree && (panes(tree).find((p) => p.id === focusedRef.current[checkoutKey(c)]) ?? panes(tree).at(-1));
-    mutate(c, (t) => (t && at ? split(t, at.id, 'row', pane) : pane));
-    setFocus(c, pane.id);
-  }, [ensureLayout, mutate, setFocus]);
+    const dir = window.matchMedia(SIDE_BY_SIDE_QUERY).matches ? 'row' : 'col';
+    const shown = () => panes(layouts.ref.current[checkoutKey(c)] ?? null).find((p) => p.sessionId === pane.sessionId);
+    mutate(c, (t) => (shown() ? t : t && at ? split(t, at.id, dir, pane) : pane));
+    const now = shown();
+    if (now) setFocus(c, now.id);
+  }, [ensureLayout, mutate, setFocus, layouts.ref]);
 
   // A session opened in `c`; null when `c`'s tab was closed meanwhile, in which
   // case the new shell is killed at once (no shell lives without a tab).
@@ -138,6 +148,18 @@ export function App() {
     mutate(c, (t) => (t ? updatePane(t, pane.id, { sessionId }) : t));
     void refreshSessions();
   }, [isOpen, mutate, kill, refreshSessions, report]);
+
+  // Opens the tab of each shell's checkout and gives the shell a pane, or focuses the
+  // one it has. Never starts a shell.
+  const showShells = useCallback(async (rows: SessionInfo[]) => {
+    try {
+      for (const row of rows) {
+        const c = { project: row.project, worktree: row.worktree };
+        dispatch({ type: 'open', checkout: c });
+        await place(c, newPane(row.id));
+      }
+    } catch (e) { report(e); }
+  }, [dispatch, place, report]);
 
   // Gives every live session of `c` that no pane shows a pane. Never automatic:
   // another browser may have the shell attached, and a shell has one client.
@@ -209,6 +231,15 @@ export function App() {
     report: (m) => setNotice(m),
   });
 
+  const agentShells = useAgentShells({ sessions, tabs: tabs.open, layouts: layouts.layouts, ensureLayout });
+  const showAgentShells = (rows: SessionInfo[]) => { cancelMenu(); void showShells(rows); };
+  const showAgentShellsOf = (c: Checkout) => { const { running, ended } = agentShells.hiddenIn(c); showAgentShells([...running, ...ended]); };
+  const dismissNotice = (focused: boolean) => {
+    agentShells.dismiss(agentShells.shell!.id);
+    // The last notice takes the focused button with it.
+    if (focused && agentShells.more === 0) document.querySelector<HTMLElement>('.tabbar [role="tab"][aria-selected="true"]')?.focus();
+  };
+
   const closeTab = (index: number) => { cancelMenu(); const c = tabs.open[index]; if (c) void requestClose([c]); };
   const closeOthers = (index: number) => { cancelMenu(); void requestClose(tabs.open.filter((_, i) => i !== index)); };
 
@@ -236,14 +267,18 @@ export function App() {
   const note = terminal ? availabilityNote(terminal) : null;
   const unavailable = terminal?.state === 'unavailable';
   const hidden = active && tree !== undefined
-    ? sessions.filter((s) => sameCheckout(s, active) && !panes(tree).some((p) => p.sessionId === s.id)).map((s) => s.id)
+    ? sessions.filter((s) => s.openedBy === 'user' && sameCheckout(s, active) && !panes(tree).some((p) => p.sessionId === s.id)).map((s) => s.id)
     : [];
+  const agentsHere = active ? agentShells.hiddenIn(active) : { running: [], ended: [] };
+  const agentsHereCount = agentsHere.running.length + agentsHere.ended.length;
   const confirmLabel = (cs: Checkout[]) => (cs.length === 1 ? `Close ${checkoutLabel(cs[0])}?` : `Close ${cs.length} tabs?`);
 
   return (
     <div className="app">
       <TabBar tabs={tabs.open} active={tabs.active} onError={report}
         goneReason={(c) => goneReason(checkoutPresence(projects, c))}
+        agentShells={(c) => { const { running, ended } = agentShells.hiddenIn(c); return { running: running.length, ended: ended.length }; }}
+        onShowAgentShells={(i) => showAgentShellsOf(tabs.open[i])}
         onActivate={userActivate} onClose={closeTab} onCloseOthers={closeOthers} onOpenPicker={openPicker} />
       <main className="workspace">
         {notice && (
@@ -251,6 +286,9 @@ export function App() {
             <span>{notice}</span>
             <button type="button" className="icon-button" aria-label="Dismiss" onClick={() => setNotice(null)}>×</button>
           </div>
+        )}
+        {agentShells.shell && (
+          <AgentNotice shell={agentShells.shell} more={agentShells.more} onShow={() => showAgentShells([agentShells.shell!])} onDismiss={dismissNotice} />
         )}
         {pending && (
           <div className="empty" role="status">
@@ -275,10 +313,15 @@ export function App() {
             <button type="button" className="button button-outline" onClick={() => void showHidden(active, hidden)}>Show</button>
           </div>
         )}
-        {!pending && active && tree === null && hidden.length === 0 && (
+        {!pending && active && tree === null && (agentsHereCount > 0 || hidden.length === 0) && (
           <div className="empty">
-            <p>No shells in {checkoutLabel(active)} yet.</p>
-            <button type="button" className="button button-default" disabled={unavailable || starting.has(activeKey!)} onClick={() => void newShell(active)}>New shell</button>
+            {agentsHereCount > 0
+              ? <p>No shell shown in {checkoutLabel(active)}. Agents opened {agentsHereCount} here.</p>
+              : <p>No shells in {checkoutLabel(active)} yet.</p>}
+            <div className="empty-actions">
+              {agentsHereCount > 0 && <button type="button" className="button button-default" onClick={() => showAgentShellsOf(active)}>Show</button>}
+              <button type="button" className={`button ${agentsHereCount > 0 ? 'button-outline' : 'button-default'}`} disabled={unavailable || starting.has(activeKey!)} onClick={() => void newShell(active)}>New shell</button>
+            </div>
             {note && <p className="empty-note">{note}</p>}
           </div>
         )}

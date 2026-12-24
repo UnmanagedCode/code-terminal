@@ -7,8 +7,8 @@ afterEach(cleanup);
 const a = { project: 'alpha', worktree: null };
 const aw = { project: 'alpha', worktree: 'feat' };
 
-function setup(tabs = [a, aw], goneReason: (c: typeof a) => string | null = () => null) {
-  const p = { onActivate: vi.fn(), onClose: vi.fn(), onCloseOthers: vi.fn(), onOpenPicker: vi.fn(), onError: vi.fn() };
+function setup(tabs = [a, aw], goneReason: (c: typeof a) => string | null = () => null, agentShells: (c: typeof a) => { running: number; ended: number } = () => ({ running: 0, ended: 0 })) {
+  const p = { agentShells, onShowAgentShells: vi.fn(), onActivate: vi.fn(), onClose: vi.fn(), onCloseOthers: vi.fn(), onOpenPicker: vi.fn(), onError: vi.fn() };
   render(<TabBar tabs={tabs} active={0} goneReason={goneReason} {...p} />);
   return p;
 }
@@ -182,4 +182,33 @@ test('Escape closes the menu and returns focus to ⋮', async () => {
   fireEvent.keyDown(screen.getAllByRole('menuitem')[0], { key: 'Escape' });
   await act(async () => { await Promise.resolve(); await Promise.resolve(); });
   expect(document.activeElement).toBe(more);
+});
+
+// Invariant: hidden agent shells are told in the ⋮ button's own name and shown from the top of its menu; ended ones only in the menu.
+describe('hidden agent shells', () => {
+  const names = () => screen.getAllByRole('menuitem').map((i) => i.textContent);
+  const more = () => screen.getByRole('button', { name: /^Actions for alpha\/feat/ });
+  const withCount = (running: number, ended: number) => setup([a, aw], undefined, (c) => (c.worktree ? { running, ended } : { running: 0, ended: 0 }));
+
+  test.each([
+    [2, 0, 'Actions for alpha/feat, 2 agent shells not shown', 'Show 2 agent shells'],
+    [1, 0, 'Actions for alpha/feat, 1 agent shell not shown', 'Show 1 agent shell'],
+    [1, 1, 'Actions for alpha/feat, 1 agent shell not shown', 'Show 2 agent shells (1 ended)'],
+    [0, 1, 'Actions for alpha/feat', 'Show 1 ended agent shell'],
+  ])('%i running and %i ended: the button is “%s…” and the menu starts with Show', (running, ended, name, item) => {
+    const p = withCount(running, ended);
+    expect(more().getAttribute('aria-label')).toBe(name);
+    fireEvent.click(more());
+    expect(names()).toEqual([item, 'Close', 'Close others', 'Copy name']);
+    fireEvent.click(screen.getByRole('menuitem', { name: item }));
+    expect(p.onShowAgentShells).toHaveBeenCalledWith(1);
+  });
+
+  test('a tab without any has the plain button and menu, also beside one that has', () => {
+    withCount(2, 0);
+    const plain = screen.getByRole('button', { name: 'Actions for alpha' });
+    expect(plain.textContent).toBe('');
+    fireEvent.click(plain);
+    expect(names()).toEqual(['Close', 'Close others', 'Copy name']);
+  });
 });
