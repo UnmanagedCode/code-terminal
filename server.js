@@ -6,12 +6,15 @@ import { fileURLToPath } from 'node:url';
 import { createApi } from './lib/api.js';
 import { createCcClient } from './lib/ccClient.js';
 import { loadConfig } from './lib/config.js';
+import { createCallers } from './lib/callers.js';
 import { createLayoutStore } from './lib/layoutStore.js';
 import { migrateLegacyDataDir } from './lib/migrateLegacyDataDir.js';
+import { createMcpRoute } from './lib/mcpRoute.js';
 import { createPtyProbe } from './lib/ptyProbe.js';
 import { SECURITY_HEADERS } from './lib/securityHeaders.js';
 import { createSessionManager } from './lib/sessionManager.js';
 import { createShellLaunch } from './lib/shellLaunch.js';
+import { createTools } from './lib/tools.js';
 import { createWsGateway } from './lib/wsGateway.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -37,7 +40,7 @@ export function createServer({ distDir = DEFAULT_DIST, conductorUrl = null, data
     const cc = createCcClient(conductorUrl);
     const probe = createPtyProbe({ cc, log });
     const manager = createSessionManager({ cc, shellLaunch: shellLaunch ?? createShellLaunch({ cc, dataDir }), probe, log });
-    host = { cc, probe, manager, layouts: createLayoutStore(dataDir) };
+    host = { cc, probe, manager, layouts: createLayoutStore(dataDir), tools: createTools({ cc, manager, callers: createCallers({ cc }) }) };
   } else {
     log.warn('code-terminal: CONDUCTOR_URL is unset; running standalone (UI and health only)');
   }
@@ -49,6 +52,8 @@ export function createServer({ distDir = DEFAULT_DIST, conductorUrl = null, data
     next();
   });
   app.get('/api/health', (_req, res) => res.json({ ok: true }));
+  // Before the page's API: the two refuse each other's callers.
+  app.use('/api/mcp', createMcpRoute({ tools: host?.tools ?? null, listenPort, log }));
   app.use('/api', createApi({ host, listenPort, log }));
 
   app.use((req, res, next) => {

@@ -16,5 +16,244 @@
   "menuItems": [
     { "label": "Open terminal", "scope": "project", "path": "/" },
     { "label": "Open terminal", "scope": "worktree", "path": "/" }
-  ]
+  ],
+  "mcp": {
+    "endpoint": "/api/mcp",
+    "timeoutMs": 120000,
+    "tools": [
+      {
+        "name": "list_shells",
+        "description": "The terminal shells you can reach: those of the checkout you run in, or of every project for a conductor session.",
+        "inputSchema": { "type": "object", "properties": {} },
+        "outputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["shells"],
+          "properties": {
+            "shells": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["shell", "number", "project", "worktree", "access", "link", "openedBy", "name", "title", "state", "userLine", "position"],
+                "properties": {
+                  "shell": { "type": "string" },
+                  "number": { "type": "integer" },
+                  "project": { "type": "string" },
+                  "worktree": { "type": ["string", "null"], "description": "null: the main checkout." },
+                  "access": {
+                    "type": "string",
+                    "enum": ["private", "read", "type"],
+                    "description": "What agents may do; every field after link is null while it is private."
+                  },
+                  "link": { "type": "string", "description": "Opens this shell for the user." },
+                  "openedBy": { "type": ["string", "null"], "enum": ["user", "agent", null] },
+                  "name": { "type": ["string", "null"] },
+                  "title": { "type": ["string", "null"] },
+                  "state": {
+                    "type": ["object", "null"],
+                    "additionalProperties": false,
+                    "required": ["kind", "code", "signal", "error"],
+                    "properties": {
+                      "kind": { "type": "string", "enum": ["running", "exited", "failed", "ended"] },
+                      "code": { "type": ["integer", "null"] },
+                      "signal": { "type": ["string", "null"] },
+                      "error": { "type": ["string", "null"] }
+                    }
+                  },
+                  "userLine": { "type": ["boolean", "null"], "description": "Whether the user has an unfinished line, which blocks type_shell." },
+                  "position": { "type": ["integer", "null"], "description": "Where its output ends now." }
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "name": "open_shell",
+        "description": "Open a shell the user can watch and type into, for a login, a dev server, SSH or a REPL you both use. Run ordinary commands with Bash instead. It outlives your session: close it when it is no longer needed.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "name": { "type": "string", "description": "What the shell is for, 1-40 characters." },
+            "project": { "type": "string", "description": "Conductor sessions only, required for them." },
+            "worktree": { "type": "string", "description": "Conductor sessions only; omitted, the main checkout." }
+          },
+          "required": ["name"]
+        },
+        "outputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["shell", "number", "project", "worktree", "access", "link", "openedBy", "name", "title", "state", "userLine", "position"],
+          "properties": {
+            "shell": { "type": "string" },
+            "number": { "type": "integer" },
+            "project": { "type": "string" },
+            "worktree": { "type": ["string", "null"], "description": "null: the main checkout." },
+            "access": {
+              "type": "string",
+              "enum": ["private", "read", "type"],
+              "description": "What agents may do; every field after link is null while it is private."
+            },
+            "link": { "type": "string", "description": "Opens this shell for the user." },
+            "openedBy": { "type": ["string", "null"], "enum": ["user", "agent", null] },
+            "name": { "type": ["string", "null"] },
+            "title": { "type": ["string", "null"] },
+            "state": {
+              "type": ["object", "null"],
+              "additionalProperties": false,
+              "required": ["kind", "code", "signal", "error"],
+              "properties": {
+                "kind": { "type": "string", "enum": ["running", "exited", "failed", "ended"] },
+                "code": { "type": ["integer", "null"] },
+                "signal": { "type": ["string", "null"] },
+                "error": { "type": ["string", "null"] }
+              }
+            },
+            "userLine": { "type": ["boolean", "null"], "description": "Whether the user has an unfinished line, which blocks type_shell." },
+            "position": { "type": ["integer", "null"], "description": "Where its output ends now." }
+          }
+        }
+      },
+      {
+        "name": "read_shell",
+        "description": "What a shell shows now, or with `since` everything it printed after a position.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "shell": { "type": "string", "description": "A shell id from list_shells or open_shell." },
+            "lines": { "type": "integer", "description": "Scrollback lines to include above the screen, 0-5000." },
+            "since": { "type": "integer", "description": "A position; not together with lines." }
+          },
+          "required": ["shell"]
+        },
+        "outputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["shell", "link", "state", "title", "view", "text", "cursor", "fullScreen", "position", "missed"],
+          "properties": {
+            "shell": { "type": "string" },
+            "link": { "type": "string", "description": "Opens this shell for the user." },
+            "state": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["kind", "code", "signal", "error"],
+              "properties": {
+                "kind": { "type": "string", "enum": ["running", "exited", "failed", "ended"] },
+                "code": { "type": ["integer", "null"] },
+                "signal": { "type": ["string", "null"] },
+                "error": { "type": ["string", "null"] }
+              }
+            },
+            "title": { "type": "string" },
+            "view": { "type": "string", "enum": ["screen", "output"] },
+            "text": { "type": "string" },
+            "cursor": {
+              "type": ["object", "null"],
+              "additionalProperties": false,
+              "required": ["row", "col"],
+              "properties": { "row": { "type": "integer" }, "col": { "type": "integer" } },
+              "description": "On the screen, from 1; null for output."
+            },
+            "fullScreen": { "type": "boolean" },
+            "position": { "type": "integer", "description": "Pass it as since to continue from here." },
+            "missed": { "type": "boolean", "description": "Output after since was already discarded." }
+          }
+        }
+      },
+      {
+        "name": "type_shell",
+        "description": "Type into a shell: `text` first, then `keys`. Leave passwords to the user: ask them to type those in the shell.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "shell": { "type": "string", "description": "A shell id from list_shells or open_shell." },
+            "text": { "type": "string", "description": "At most 32768 characters; a newline presses Enter." },
+            "keys": {
+              "type": "array",
+              "items": { "type": "string" },
+              "description": "Enter Tab Escape Backspace Delete Space Up Down Left Right Home End PageUp PageDown F1-F12, Ctrl+<letter or @[\\]^_>, Alt+<character>."
+            }
+          },
+          "required": ["shell"]
+        },
+        "outputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["shell", "link", "position"],
+          "properties": {
+            "shell": { "type": "string" },
+            "link": { "type": "string", "description": "Opens this shell for the user." },
+            "position": { "type": "integer", "description": "Where the output stood just before the input was sent." }
+          }
+        }
+      },
+      {
+        "name": "wait_shell",
+        "description": "Wait until a shell prints one of `text`, prints nothing for `quietMs`, or exits. Pass the `position` type_shell returned as `since`, so output printed before this call counts. The echo of what you typed is output too: wait for text your command line does not contain. For a full-screen program use `quietMs`, then read_shell.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "shell": { "type": "string", "description": "A shell id from list_shells or open_shell." },
+            "text": { "type": "array", "items": { "type": "string" }, "description": "Any one of these ends the wait; literal and case-sensitive." },
+            "quietMs": { "type": "integer", "description": "100-60000." },
+            "since": { "type": "integer", "description": "A position; omitted, the moment of the call." },
+            "timeoutMs": { "type": "integer", "description": "At most 100000; 30000 when omitted." }
+          },
+          "required": ["shell"]
+        },
+        "outputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["shell", "link", "state", "reason", "match", "alreadyOnScreen", "output", "position", "missed"],
+          "properties": {
+            "shell": { "type": "string" },
+            "link": { "type": "string", "description": "Opens this shell for the user." },
+            "state": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["kind", "code", "signal", "error"],
+              "properties": {
+                "kind": { "type": "string", "enum": ["running", "exited", "failed", "ended"] },
+                "code": { "type": ["integer", "null"] },
+                "signal": { "type": ["string", "null"] },
+                "error": { "type": ["string", "null"] }
+              }
+            },
+            "reason": { "type": "string", "enum": ["text", "quiet", "exit", "timeout"] },
+            "match": {
+              "type": ["object", "null"],
+              "additionalProperties": false,
+              "required": ["text", "line", "position", "beforeCall"],
+              "properties": {
+                "text": { "type": "string" },
+                "line": { "type": "string" },
+                "position": { "type": "integer" },
+                "beforeCall": { "type": "boolean", "description": "Printed before this call." }
+              }
+            },
+            "alreadyOnScreen": { "type": "boolean", "description": "A wanted text was on the screen when the wait began." },
+            "output": { "type": "string", "description": "Everything printed after since." },
+            "position": { "type": "integer", "description": "Pass it as since to continue from here." },
+            "missed": { "type": "boolean", "description": "Output after since was already discarded." }
+          }
+        }
+      },
+      {
+        "name": "close_shell",
+        "description": "End a shell an agent opened, killing what runs in it.",
+        "inputSchema": { "type": "object", "properties": { "shell": { "type": "string", "description": "A shell id from list_shells or open_shell." } }, "required": ["shell"] },
+        "outputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["shell", "link", "closed"],
+          "properties": {
+            "shell": { "type": "string" },
+            "link": { "type": "string", "description": "Opens this shell for the user." },
+            "closed": { "type": "boolean", "const": true }
+          }
+        }
+      }
+    ]
+  }
 }

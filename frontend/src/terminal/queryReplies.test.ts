@@ -28,7 +28,7 @@ let sent: string[];
 beforeEach(() => {
   const host = document.createElement('div');
   document.body.appendChild(host);
-  t = new Terminal({ allowProposedApi: true });
+  t = new Terminal();
   t.open(host);
   raw = [];
   sent = [];
