@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import WebSocket from 'ws';
 import { createServer } from '../server.js';
+import { instanceRow, projectRow, startFakeCc } from './fakeCc.mjs';
 
 // A Host/Origin pair as cc's proxy delivers it (cc's own port, never the backend's).
 export const CC_HOST = 'cc.test:3999';
@@ -57,6 +58,66 @@ export function api(port, method, p, body) {
     method, path: p, body,
     headers: { host: CC_HOST, origin: CC_ORIGIN, ...(method !== 'GET' ? { 'content-type': 'application/json' } : {}) },
   });
+}
+
+// One tool call exactly as cc's MCP bridge sends it; resolves the 200 body.
+export async function callTool(port, sessionId, tool, args = {}, { format = 'json', signal } = {}) {
+  const res = await fetch(`http://127.0.0.1:${port}/api/mcp`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ tool, arguments: args, caller: { sessionId, project: null }, format }),
+    signal,
+  });
+  if (res.status !== 200) throw new Error(`tool call → ${res.status}: ${await res.text()}`);
+  return res.json();
+}
+
+// A plugin on a fake cc with projects alpha (worktree feat) and beta, and sessions running there.
+// `use(session, tool, args)` resolves the tool's data, or its refusal as `{error, code, details?}`.
+export async function toolHarness({ log = quietLog } = {}) {
+  const fake = await startFakeCc({
+    projects: [projectRow('alpha'), projectRow('beta')],
+    instances: [
+      instanceRow('main', 'alpha'), instanceRow('feat', 'alpha', 'feat'), instanceRow('other', 'beta'),
+      instanceRow('boss', '.conduct'), instanceRow('planner', 'alpha', null, { mode: 'plan' }),
+    ],
+  });
+  fake.worktrees.alpha = [{ worktreeName: 'feat', createdAt: '2026-01-01T00:00:00.000Z' }];
+  const shellLaunch = { specFor: async ({ project, worktree, cols, rows }) => ({ project, worktree, cols, rows }) };
+  const plugin = await startPlugin({ fake, shellLaunch, log });
+  const use = async (session, tool, args, opts) => {
+    const body = await callTool(plugin.port, session, tool, args, opts);
+    return body.structured ?? body;
+  };
+  const openAs = async (session, args = {}) => {
+    const accepted = fake.nextTerminal();
+    const row = await use(session, 'open_shell', { name: 'work', ...args });
+    if (row.code) throw new Error(`open_shell refused: ${row.code}`);
+    return { ...row, term: await accepted };
+  };
+  // A shell the user opened from the page.
+  const openAsUser = async (project = 'alpha', worktree = null, access = 'private') => {
+    const accepted = fake.nextTerminal();
+    const { id } = (await api(plugin.port, 'POST', '/api/sessions', { project, worktree, cols: 80, rows: 24 })).json;
+    if (access !== 'private') await api(plugin.port, 'PUT', `/api/sessions/${id}/access`, { access });
+    return { shell: id, term: await accepted };
+  };
+  const setAccess = (id, access) => api(plugin.port, 'PUT', `/api/sessions/${id}/access`, { access });
+  const rows = async () => (await api(plugin.port, 'GET', '/api/sessions')).json.sessions;
+  // Prints from the program, and resolves once the backend has it.
+  const print = async ({ shell, term }, text) => {
+    const { position } = (await use('boss', 'list_shells')).shells.find((s) => s.shell === shell);
+    term.ws.send(Buffer.from(text));
+    if (position !== null) await until(async () => (await use('boss', 'list_shells')).shells.find((s) => s.shell === shell).position > position, 2000, 'the output');
+  };
+  const typed = (term) => Buffer.concat(term.input).toString('utf8');
+  return {
+    fake, plugin, use, openAs, openAsUser, setAccess, rows, print, typed,
+    async close() {
+      await plugin.close();
+      await fake.close();
+    },
+  };
 }
 
 // A WebSocket upgrade with explicit headers; resolves {status} for a refusal or {status: 101, ws}.

@@ -15,6 +15,7 @@ import { SECURITY_HEADERS } from './lib/securityHeaders.js';
 import { createSessionManager } from './lib/sessionManager.js';
 import { createShellLaunch } from './lib/shellLaunch.js';
 import { createTools } from './lib/tools.js';
+import { createWorktreeSweep } from './lib/worktreeSweep.js';
 import { createWsGateway } from './lib/wsGateway.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -40,7 +41,8 @@ export function createServer({ distDir = DEFAULT_DIST, conductorUrl = null, data
     const cc = createCcClient(conductorUrl);
     const probe = createPtyProbe({ cc, log });
     const manager = createSessionManager({ cc, shellLaunch: shellLaunch ?? createShellLaunch({ cc, dataDir }), probe, log });
-    host = { cc, probe, manager, layouts: createLayoutStore(dataDir), tools: createTools({ cc, manager, callers: createCallers({ cc }) }) };
+    host = { cc, probe, manager, layouts: createLayoutStore(dataDir), tools: createTools({ cc, manager, callers: createCallers({ cc }) }), sweep: createWorktreeSweep({ cc, manager, log }) };
+    host.sweep.start();
   } else {
     log.warn('code-terminal: CONDUCTOR_URL is unset; running standalone (UI and health only)');
   }
@@ -87,8 +89,11 @@ export function createServer({ distDir = DEFAULT_DIST, conductorUrl = null, data
     const headers = Object.entries(SECURITY_HEADERS).map(([k, v]) => `${k}: ${v}\r\n`).join('');
     socket.end(`HTTP/1.1 ${status} ${http.STATUS_CODES[status]}\r\n${headers}Content-Length: 0\r\nConnection: close\r\n\r\n`);
   });
-  // Closes every upstream terminal.
-  server.shutdown = () => host?.manager.closeAll();
+  // Stops the sweep and closes every upstream terminal.
+  server.shutdown = () => {
+    host?.sweep.stop();
+    host?.manager.closeAll();
+  };
   return server;
 }
 
