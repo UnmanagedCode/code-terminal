@@ -10,5 +10,31 @@ HISTFILE=$CODE_TERMINAL_HISTFILE
 export HISTFILE
 shopt -s histappend
 # Append this shell's new lines and re-read the file at every prompt, so shells
-# of one project share history live. A PROMPT_COMMAND array keeps its other elements.
-PROMPT_COMMAND="history -a; history -c; history -r${PROMPT_COMMAND:+; $PROMPT_COMMAND}"
+# of one project share history live. The same hook prints the marks that tell the
+# backend when a command starts and ends (docs/protocol.md, Shell marks). They
+# need PS0, so bash 4.4; an older one says it cannot report. All of this file
+# must still parse in bash 3.2.
+if [ "${BASH_VERSINFO[0]}" -gt 4 ] || { [ "${BASH_VERSINFO[0]}" -eq 4 ] && [ "${BASH_VERSINFO[1]}" -ge 4 ]; }; then
+  __code_terminal_pid=$$
+  __code_terminal_id=$RANDOM$RANDOM$$
+  # Without \[ \]: PS0 would print those as control characters.
+  __code_terminal_ran='\e]7717;'$__code_terminal_id';C\a'
+  __code_terminal_prompt() {
+    # `local -` keeps the user's shell options; the redirection hides set -x.
+    { local code=$? more=0 -; set +eux; } 2>/dev/null
+    {
+      # Sees whole lines typed ahead.
+      read -t 0 && more=1
+      printf '\e]7717;%s;P;%s;%s\a' "$__code_terminal_id" "$code" "$more"
+    } 2>/dev/null </dev/tty >/dev/tty
+    history -a; history -c; history -r
+    [[ ${PS0-} == *"$__code_terminal_ran"* ]] || PS0=${PS0-}$__code_terminal_ran
+    return "$code"
+  }
+else
+  printf '\033]7717;0;U\a'
+fi
+# First, so that it sees the command's status, which it hands on to the user's own
+# hooks. A nested bash can inherit an exported PROMPT_COMMAND: it shares history
+# and prints no marks. A PROMPT_COMMAND array keeps its other elements.
+PROMPT_COMMAND='case $$ in "${__code_terminal_pid-}") __code_terminal_prompt;; *) history -a; history -c; history -r;; esac'"${PROMPT_COMMAND:+; $PROMPT_COMMAND}"

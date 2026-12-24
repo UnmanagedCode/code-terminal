@@ -1,17 +1,16 @@
-// Real bash and zsh from PATH, started with the spec shellLaunch builds, over
+// Real bash and zsh (tests/realShells.mjs), started with the spec shellLaunch builds, over
 // pipes (no cc, no pty). A temp HOME carries user startup files that try to
 // take HISTFILE back.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn, execFileSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createShellLaunch } from '../lib/shellLaunch.js';
 import { createCcClient } from '../lib/ccClient.js';
 import { startFakeCc, runForReal } from './fakeCc.mjs';
 import { tmpDir, until } from './helpers.mjs';
-
-const which = (bin) => { try { return execFileSync('sh', ['-c', `command -v ${bin}`], { encoding: 'utf8' }).trim(); } catch { return ''; } };
+import { SHELLS, skipWithout } from './realShells.mjs';
 
 class Shell {
   constructor(argv, env) {
@@ -38,6 +37,7 @@ async function setup(shellPath) {
   // User files that point history elsewhere, the way a dotfile repo would.
   fs.writeFileSync(path.join(home, '.profile'), '[ -n "$BASH_VERSION" ] && [ -r "$HOME/.bashrc" ] && . "$HOME/.bashrc"\n');
   fs.writeFileSync(path.join(home, '.bashrc'), 'HISTFILE=$HOME/.bash_history; export HISTFILE; PROMPT_COMMAND="history -a"\n');
+  fs.writeFileSync(path.join(home, '.zshenv'), SHELLS.zsh.zshenv);
   fs.writeFileSync(path.join(home, '.zshrc'), 'HISTFILE=$HOME/.zsh_history; SAVEHIST=0; unsetopt SHARE_HISTORY\n');
   const env = { PATH: process.env.PATH, HOME: home, SHELL: shellPath, TERM: 'dumb', LANG: 'C.UTF-8' };
   // A target whose login shell is `shellPath`: the installer's report is rewritten to say so.
@@ -63,9 +63,9 @@ async function setup(shellPath) {
 }
 
 for (const name of ['bash', 'zsh']) {
-  const shellPath = which(name);
+  const shellPath = SHELLS[name].path;
   test(`${name}: history is per project, shared live between shells of a project, and the user's files cannot redirect it`,
-    { skip: shellPath ? false : `${name} is not on PATH` }, async () => {
+    { skip: skipWithout(name) }, async () => {
       const ctx = await setup(shellPath);
       const shells = [];
       try {

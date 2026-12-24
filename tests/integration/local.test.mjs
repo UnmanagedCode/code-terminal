@@ -6,6 +6,7 @@ import http from 'node:http';
 import WebSocket from 'ws';
 import { startScratchCc, PLUGIN_ID } from '../../harness/scratch-cc.mjs';
 import { buildSpec } from '../../lib/shellLaunch.js';
+import { SHELLS, skipWithout } from '../realShells.mjs';
 import { SKIP, attach, newShell, pluginApi } from './realCc.mjs';
 
 let scratch;
@@ -87,13 +88,14 @@ test('history is per project through cc\'s real pty (the login shell, via the pl
   for (const t of [a1, running, a2, b]) t.close();
 });
 
-test('history is per project through cc\'s real pty (zsh, with the integration the plugin installed)', { ...opts, skip: SKIP || (fs.existsSync('/usr/bin/zsh') ? false : 'zsh is not installed') }, async () => {
+test('history is per project through cc\'s real pty (zsh, with the integration the plugin installed)', { ...opts, skip: SKIP || skipWithout('zsh') }, async () => {
   // The plugin installs the integration on its first open on this System.
   (await attach(scratch, await newShell(scratch, { project: 'alpha' }))).close();
+  fs.writeFileSync(path.join(scratch.home, '.zshenv'), SHELLS.zsh.zshenv);
   const base = scratch.dataDir;
   const [hash] = fs.readdirSync(path.join(base, 'shell')).filter((d) => !d.startsWith('.'));
   const open = (project) => new Promise((resolve, reject) => {
-    const spec = buildSpec({ shell: '/usr/bin/zsh', base, dir: path.join(base, 'shell', hash), project, worktree: null, cols: 80, rows: 24 });
+    const spec = buildSpec({ shell: SHELLS.zsh.path, base, dir: path.join(base, 'shell', hash), project, worktree: null, cols: 80, rows: 24 });
     const ws = new WebSocket(`${scratch.url.replace(/^http/, 'ws')}/api/terminal?spec=${encodeURIComponent(JSON.stringify(spec))}`, { perMessageDeflate: false });
     const t = { out: '' };
     ws.on('message', (d, bin) => { if (bin) t.out += d.toString('utf8'); });

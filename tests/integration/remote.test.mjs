@@ -31,6 +31,18 @@ test("a project on a provider System opens a shell there, with history under the
   t.close();
 });
 
+// Invariant: marks cross cc and a provider unharmed, and only once per command.
+test('a shell on a provider System prints the marks of each command', opts, async () => {
+  const t = await attach(scratch, await newShell(scratch, { project: 'remote1' }));
+  await t.waitFor(/\x1b\]7717;\d+;P;0;0\x07/);
+  const from = t.out.length;
+  t.send('(exit 4)\r');
+  await t.waitFor(/;P;4;0\x07/);
+  const [, id] = /\x1b\]7717;(\d+);C\x07/.exec(t.out.slice(from));
+  assert.deepEqual(t.out.slice(from).match(/\x1b\]7717;[^\x07]*\x07/g), [`\x1b]7717;${id};C\x07`, `\x1b]7717;${id};P;4;0\x07`]);
+  t.close();
+});
+
 test('a project on a System without a pty is disabled, naming the provider', opts, async () => {
   const { json } = await pluginApi(scratch, 'GET', 'api/projects');
   const remote2 = json.projects.find((p) => p.name === 'remote2');
