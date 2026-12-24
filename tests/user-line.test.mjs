@@ -105,3 +105,13 @@ test('a report just before leaving full screen does not count as a key', () => {
   l.leftFullScreen();
   assert.equal(l.open, false);
 });
+
+// Invariant: a submission is an Enter or Ctrl+C that closed the line, and a report is no key press.
+test('feed tells whether a key was pressed, and whether the line was submitted', () => {
+  const fed = (...ms) => { const l = new UserLine(() => 0); return ms.map((m) => l.feed(Buffer.from(m))).at(-1); };
+  for (const m of ['\r', '\n', '\x03', 'ls\r', 'one\rtwo']) assert.deepEqual(fed(m), { keys: true, submitted: true }, JSON.stringify(m));
+  for (const m of ['l', '\x7f', '\x04', '\x1b[A', '\x1b\r', '\x1b[200~one\rtwo\r\x1b[201~']) assert.deepEqual(fed(m), { keys: true, submitted: false }, JSON.stringify(m));
+  assert.deepEqual(fed('\x16', '\r'), { keys: true, submitted: false }, 'a quoted Enter');
+  assert.deepEqual(fed('\r', 'x'), { keys: true, submitted: false }, 'an earlier message does not count');
+  for (const m of ['\x1b[I', '\x1b[<0;10;5M', '\x1b[24;80R', '']) assert.deepEqual(fed(m), { keys: false, submitted: false }, JSON.stringify(m));
+});
