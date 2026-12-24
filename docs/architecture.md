@@ -26,6 +26,7 @@ cc is only the byte pipe: the backend owns sessions, scrollback and reattach. A 
 | `ptyProbe.js` | per-`(system, remoteId)` terminal availability |
 | `shellLaunch.js` + `shell/` | integration install per System; `buildSpec` |
 | `session.js` | one terminal: upstream socket, headless mirror, output log, access level, one client, agent input, state, change events, backpressure |
+| `wholeOutput.js` | cuts the output into whole characters and whole escape sequences before it reaches the mirror and the page |
 | `outputLog.js` | the output as plain text with absolute positions, bounded |
 | `userLine.js` | whether the user has an unfinished line |
 | `terminalColors.js` | answers colour queries for the mirror |
@@ -47,11 +48,13 @@ cc is only the byte pipe: the backend owns sessions, scrollback and reattach. A 
 
 - **Number:** each session gets the next per-project `ordinal` from the manager.
 - **Create:** `cc.projectLocation` → `shellLaunch.specFor` (installs on first use per System) → `cc.openTerminal`. A refusal updates the pty probe's cache and is passed to the caller; a success marks the System available.
-- **Mirror:** every upstream byte goes into an `@xterm/headless` terminal (`scrollback: SCROLLBACK_LINES`) with `@xterm/addon-serialize`.
+- **Whole pieces:** `WholeOutput` holds back an unfinished character or escape sequence until the rest arrives, and the mirror and the page get the same pieces. So an attach always falls between two whole sequences, whatever byte the program stopped at. Held back is only what would not have changed the screen yet; a sequence over `SEQUENCE_MAX_BYTES` is dropped whole.
+- **Mirror:** that output goes into an `@xterm/headless` terminal (`scrollback: SCROLLBACK_LINES`) with `@xterm/addon-serialize`.
 - **Output log:** the same bytes also go into an `OutputLog`, synchronously, from the shell's start and whatever its access level, so raising the level needs no copying ([positions](agent-shells.md#positions)).
 - **Agent input** goes straight upstream, in the same chunks as the browser's. It never attaches.
 - **Attach:** resize (when the attach names a size) → wait until the mirror has parsed everything written so far → send `hello`, the serialized snapshot, then the output that arrived meanwhile, then live output.
-- **States:** `running` → `exited` (cc's `exit` message) / `failed` (cc's `failed`) / `ended` (upstream closed without a message, e.g. 1006 when cc exits). An ended session stays in the registry, replayable, until `DELETE`.
+  - The snapshot carries text, colours and attributes, the cursor, the alternate screen, and the modes `@xterm/addon-serialize` writes. It does not carry the scroll region, character sets, tab stops, the saved cursor, newline mode, the colour of blank lines below the last text, or a wrap pending above the last text: a program that set one and goes on relying on it can look different in the page until it repaints.
+- **States:** `running` → `exited` (cc's `exit` message) / `failed` (cc's `failed`) / `ended` (upstream closed without a message, e.g. 1006 when cc exits; or the session was killed). A session that ended by itself stays in the registry, replayable, until it is killed; a kill (`DELETE`, closing its checkout, `close_shell`, the worktree sweep) takes it out of the registry at once.
 - **Backpressure:**
   - Output: the upstream socket is paused while unsent bytes to the client reach `CLIENT_HIGH_WATER_BYTES`, or unparsed bytes in the mirror reach `MIRROR_HIGH_WATER_BYTES`; resumed when the client has none outstanding and the mirror is under its mark. cc then pauses the program.
   - Input: the browser socket is paused while unsent input to cc reaches `UPSTREAM_HIGH_WATER_BYTES`, resumed at zero.
@@ -65,7 +68,7 @@ Programs ask the terminal things (device attributes, cursor position, modes, col
 - **Mirror:** its `onData` replies go upstream while the shell runs. It is created with `cursorBlink: true`, like the page's terminal, so mode reports match.
 - **Colours:** the mirror has no theme. `TerminalColors` handles OSC 4/10/11/12 and their resets, and replies in xterm's format from what programs set, the page's last reported colours (`FALLBACK_COLORS` before any) and xterm's default palette.
 - **The page stays silent** (`frontend/src/terminal/queryReplies.ts`) and says so with `replies=backend`. Pure queries are swallowed by parser handlers. A colour sequence can also set a colour, so xterm handles it and only its reply is dropped, only while it is being handled: a paste of the same bytes goes out.
-- **A page without `replies=backend`** answers for itself, and the mirror is silent for the output that page gets. Each output chunk is tagged with who answers when it arrives, because the mirror parses later. The backend takes over for output held for a page that left before its snapshot, and for the rest of an escape sequence such a page joined in the middle of.
+- **A page without `replies=backend`** answers for itself, and the mirror is silent for the output that page gets. Each output chunk is tagged with who answers when it arrives, because the mirror parses later. The backend takes over for output held for a page that left before its snapshot. A query always falls whole into one chunk's time, so a page that comes or goes in the middle of one changes nothing.
 - Not told apart: a cursor-position reply from such a page can equal Shift+F3 (`CSI 1;2R`), and then counts as a key in the [user-line rule](agent-shells.md#the-user-line-rule).
 
 ## Worktree sweep

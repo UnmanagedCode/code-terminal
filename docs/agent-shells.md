@@ -28,6 +28,7 @@ Each shell has one level (`ACCESS_LEVELS`, `shared/terminal.js`), least first:
 - Scope is not access: a conductor is stopped by `private` like everyone else.
 - **Plan mode** (the session's current `mode`) allows `list_shells`, `read_shell` and `wait_shell`.
 - **Order of checks:** caller → plan mode → shell exists and is in scope → access → opened by an agent (close) → running (type) → user line (type).
+- **Before those:** an unknown tool is refused before the caller is looked up. Arguments of the wrong shape (not an object, an unknown name, a missing `shell`, unusable `text` or `keys` to type) are refused after plan mode and before the shell is looked at, so they are reported for a shell out of reach too. Ranges, positions and what `wait_shell` waits for are checked after access.
 
 ## Tools
 
@@ -42,7 +43,7 @@ Declared in `conductor.plugin.json` (descriptions, input and output schemas), im
 | `wait_shell` | `shell`; `text`, `quietMs`, `since`, `timeoutMs` | `read` | yes |
 | `close_shell` | `shell` | `type`, and opened by an agent | no |
 
-- An argument a tool does not know is refused. Ranges: the constants at the top of `lib/tools.js`.
+- An argument a tool does not know is refused. An empty `keys` or `text` array counts as omitted. Ranges: the constants at the top of `lib/tools.js`.
 - **`text`** may hold no control character except newline (presses Enter) and tab. **`keys`** are names (`lib/keys.js`): `Enter`, `Tab`, `Escape`, arrows, `F1`–`F12`, `Ctrl+<letter>`, `Alt+<character>`, …; an unknown name is refused with the list. Arrows, Home and End follow the program's application-cursor mode.
 - **Results** are JSON and complete. The text view (`lib/toolViews.js`) keeps the last `VIEW_MAX_CHARS` characters of a shell's text and says how many it left out.
 - For a private shell, every field of a `list_shells` entry after `link` is `null`.
@@ -77,6 +78,7 @@ Answered as `{error, code, details?}`; `details` is `{shell, link}` when one she
 A shell's output is also kept as plain text (`lib/outputLog.js`), addressed by **position**: the number of characters printed since the shell started. Positions never shift.
 
 - Escape sequences are dropped, also when split across messages. A line break is one newline; a carriage return that rewrites a line starts a new one; cursor-right becomes spaces; other cursor moves start a new line unless the text is already at the start of one.
+- A carriage return at the very end of the output is not a newline yet: it could be the first half of a line break, and positions must not shift. It becomes one when more output arrives.
 - The last `LOG_MAX_CHARS` characters are kept. A `since` older than that sets `missed`.
 - `type_shell` returns the position just **before** its input, `read_shell` one that its screen is never older than. Passing either as `since` misses nothing.
 - Full-screen programs repaint, so their output text is fragments: read the screen instead.
@@ -89,10 +91,10 @@ A shell's output is also kept as plain text (`lib/outputLog.js`), addressed by *
 |---|---|
 | `text` | one of `text` (literal, case-sensitive) is in the output after `since` |
 | `exit` | the shell is not running |
-| `quiet` | nothing was printed for `quietMs`, counted from the later of the call and the last output |
+| `quiet` | nothing was printed for `quietMs`, counted from the later of the call and the last output, so time spent looking up the caller counts |
 | `timeout` | `timeoutMs` passed |
 
-- `since` defaults to the moment of the call, so older text is never a match. With an earlier `since`, `match.beforeCall` marks a match printed before the call. `alreadyOnScreen` says whether a wanted text was visible when the wait began.
+- `since` defaults to the moment of the call, so older text is never a match. With an earlier `since`, `match.beforeCall` marks a match printed before the call. `alreadyOnScreen` says whether a wanted text was visible at the moment of the call.
 - The echo of typed input is output too: wait for text the command line does not contain.
 - The longest wait plus the caller lookup's deadline stays below `mcp.timeoutMs` (pinned by `tests/manifest.test.mjs`).
 
@@ -108,7 +110,7 @@ A shell's output is also kept as plain text (`lib/outputLog.js`), addressed by *
 | a printable ASCII character | open, one longer |
 | Backspace, Ctrl+U | one shorter, or empty; no change when the length is unknown |
 | Ctrl+D, Z, `\`, L, S, Q, G | no change |
-| a paste (its newlines do not submit), arrows and other escape sequences, Tab, non-ASCII, any other control key, the key after Ctrl+V | open, length unknown: only Enter or Ctrl+C closes it |
+| a paste (its newlines do not submit), arrows and other escape sequences, Tab, non-ASCII, any other control key, the whole key after Ctrl+V (also one that starts with Escape, such as Alt+Enter) | open, length unknown: only Enter or Ctrl+C closes it |
 | focus and mouse reports, query replies | not typing |
 
 - **No time limit:** a half line stays open when the browser closes or detaches.
