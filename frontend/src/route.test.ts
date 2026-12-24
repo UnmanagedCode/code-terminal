@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'vitest';
-import { readRoute, routeSearch, writeRoute } from './route';
+import { readRoute, readShellLink, routeSearch, writeRoute } from './route';
 
 afterEach(() => history.replaceState(null, '', '/'));
 
@@ -25,4 +25,11 @@ test('writeRoute pushes a history entry only when the URL differs', () => {
   expect(history.length).toBe(before + 1);
   writeRoute(null);
   expect(location.search).toBe('');
+});
+
+// Invariant: only a link that names a shell is a shell link.
+test('readShellLink gives the shell of a link, and null for none or an empty one', () => {
+  expect(readShellLink('?project=alpha&shell=abc')).toBe('abc');
+  expect(readShellLink('?shell=abc')).toBe('abc');
+  for (const s of ['', '?project=alpha', '?project=alpha&shell=']) expect(readShellLink(s)).toBeNull();
 });

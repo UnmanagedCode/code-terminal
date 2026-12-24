@@ -5,7 +5,7 @@ import { useEffect, useId, useRef, type ReactNode } from 'react';
 // and the element marked `data-autofocus` takes focus once the dialog is shown
 // (React's `autoFocus` would fire while the dialog is still closed).
 export function Modal({ open, onClose, title, description, children }: {
-  open: boolean; onClose(): void; title: string; description?: string; children: ReactNode;
+  open: boolean; onClose(): void; title: ReactNode; description?: string; children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();

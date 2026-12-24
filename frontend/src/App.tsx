@@ -7,16 +7,18 @@ import { useAgentShells } from './agents/useAgentShells';
 import * as api from './api';
 import { availabilityNote, checkoutKey, checkoutLabel, checkoutPresence, goneReason, sameCheckout, type Checkout } from './checkout';
 import { ConfirmDialog } from './dialog/ConfirmDialog';
+import { killWarning } from './dialog/killWarning';
 import { SplitView } from './layout/SplitView';
 import { close, focusAfterClose, newPane, panes, setRatio, split, updatePane, type Pane, type SplitDir } from './layout/tree';
 import { useLayouts } from './layout/useLayouts';
+import { useShellLink } from './link/useShellLink';
 import { useMenuTarget } from './menu/useMenuTarget';
 import { CheckoutPicker } from './picker/CheckoutPicker';
 import { useSessions } from './sessions/useSessions';
 import { TabBar } from './tabs/TabBar';
 import { useTabShortcuts } from './tabs/useTabShortcuts';
 import { useTabs } from './tabs/useTabs';
-import { TerminalPane } from './terminal/TerminalPane';
+import { TerminalPane, type PaneShell } from './terminal/TerminalPane';
 import type { ProjectInfo, SessionInfo } from './api';
 
 // A new session's size until its pane attaches with the real one.
@@ -24,7 +26,7 @@ const INITIAL_SIZE = { cols: 80, rows: 24 };
 // Narrower than this, a shown shell goes below the focused pane: two side by side would be unusable.
 const SIDE_BY_SIDE_QUERY = '(min-width: 40rem)';
 
-type Confirm = { checkouts: Checkout[]; running: number | null };
+type Confirm = { title: ReactNode; body: ReactNode; confirmLabel: string; run(): void };
 
 export function App() {
   const [projects, setProjects] = useState<ProjectInfo[] | null>(null);
@@ -133,11 +135,31 @@ export function App() {
   }, [createIn, mutate, setFocus, refreshSessions, report]);
 
   const closePane = useCallback((c: Checkout, pane: Pane) => {
+    const tree = layouts.ref.current[checkoutKey(c)] ?? null;
+    // Closed already, or restarted with another shell, while the user was asked.
+    if (!tree || !panes(tree).some((p) => p.id === pane.id && p.sessionId === pane.sessionId)) return;
     if (pane.sessionId) kill(pane.sessionId);
-    const tree = layouts.ref.current[checkoutKey(c)];
-    if (tree) setFocus(c, focusAfterClose(tree, pane.id));
+    setFocus(c, focusAfterClose(tree, pane.id));
     mutate(c, (t) => (t ? close(t, pane.id) : null));
   }, [layouts.ref, mutate, kill, setFocus]);
+
+  // Asks first when the pane's shell runs and an agent opened it. A shell the pane
+  // knows nothing of yet is looked up, and asked about when that fails.
+  const requestClosePane = useCallback(async (c: Checkout, pane: Pane, known: PaneShell | null) => {
+    let shell = known;
+    let unknown = false;
+    if (!shell && pane.sessionId) {
+      try {
+        const row = (await api.listSessions()).find((s) => s.id === pane.sessionId);
+        shell = row ? { openedBy: row.openedBy, name: row.name, running: row.state.kind === 'running' } : null;
+      } catch { unknown = true; }
+    }
+    const run = () => closePane(c, pane);
+    if (unknown) setConfirm({ title: 'Close this shell?', body: 'An agent may have opened it. Closing it kills what runs in it.', confirmLabel: 'Kill shell', run });
+    else if (shell?.openedBy === 'agent' && shell.running) {
+      setConfirm({ title: <>Close “<bdi>{shell.name}</bdi>”?</>, body: 'An agent opened this shell. Closing it kills what runs in it.', confirmLabel: 'Kill shell', run });
+    } else run();
+  }, [closePane]);
 
   const replaceSession = useCallback((c: Checkout, pane: Pane, sessionId: string) => {
     if (!isOpen(c)) {
@@ -190,16 +212,20 @@ export function App() {
     void refreshSessions();
   }, [layouts, markKilled, sessions, tabsRef, dispatch, refreshSessions, report]);
 
-  // Asks first when a target checkout has running shells; the count is fetched
+  // Asks first when a target checkout has running shells; the list is fetched
   // fresh because the polled list may be stale (a failed fetch asks anyway).
   const requestClose = useCallback(async (cs: Checkout[]) => {
-    let running: number | null;
+    let running: SessionInfo[] | null;
     try {
       const list = await api.listSessions();
-      running = list.filter((s) => s.state.kind === 'running' && !isKilled(s.id) && cs.some((c) => sameCheckout(s, c))).length;
+      running = list.filter((s) => s.state.kind === 'running' && !isKilled(s.id) && cs.some((c) => sameCheckout(s, c)));
     } catch { running = null; }
-    if (running === 0) void closeCheckouts(cs);
-    else setConfirm({ checkouts: cs, running });
+    const run = () => void closeCheckouts(cs);
+    if (running?.length === 0) run();
+    else {
+      const title = cs.length === 1 ? `Close ${checkoutLabel(cs[0])}?` : `Close ${cs.length} tabs?`;
+      setConfirm({ title, body: killWarning(running), confirmLabel: 'Kill shells and close', run });
+    }
   }, [closeCheckouts, isKilled]);
 
   // `list` is the listing to judge availability by; the menu passes a fresher one than the closure's.
@@ -217,6 +243,15 @@ export function App() {
     setProjects(list);
     setProjectsError(null);
   }, []);
+  const cancelMenuRef = useRef(() => {});
+  const { opening, cancel: cancelLink } = useShellLink({
+    active: () => tabsRef.current.open[tabsRef.current.active] ?? null,
+    refresh: () => api.listSessions(),
+    isKilled,
+    show: (shell) => void showShells([shell]),
+    report: setNotice,
+    supersede: () => cancelMenuRef.current(),
+  });
   const { pending, cancel: cancelMenu } = useMenuTarget({
     active: () => tabsRef.current.open[tabsRef.current.active] ?? null,
     activateOpen: (c) => {
@@ -225,14 +260,19 @@ export function App() {
       dispatch({ type: 'activateIndex', index });
       return true;
     },
-    refresh: api.listProjects,
+    // Asked once per menu target, which takes the place of a link still being looked up.
+    refresh: () => { cancelLink(); return api.listProjects(); },
     commit: commitProjects,
     open: (c, list) => void pick(c, list),
     report: (m) => setNotice(m),
   });
 
+  cancelMenuRef.current = cancelMenu;
+  // The user's own tab actions drop whatever is still opening; the menu's and a link's own switches never do.
+  const cancelOpening = useCallback(() => { cancelMenu(); cancelLink(); }, [cancelMenu, cancelLink]);
+
   const agentShells = useAgentShells({ sessions, tabs: tabs.open, layouts: layouts.layouts, ensureLayout });
-  const showAgentShells = (rows: SessionInfo[]) => { cancelMenu(); void showShells(rows); };
+  const showAgentShells = (rows: SessionInfo[]) => { cancelOpening(); void showShells(rows); };
   const showAgentShellsOf = (c: Checkout) => { const { running, ended } = agentShells.hiddenIn(c); showAgentShells([...running, ...ended]); };
   const dismissNotice = (focused: boolean) => {
     agentShells.dismiss(agentShells.shell!.id);
@@ -240,11 +280,10 @@ export function App() {
     if (focused && agentShells.more === 0) document.querySelector<HTMLElement>('.tabbar [role="tab"][aria-selected="true"]')?.focus();
   };
 
-  const closeTab = (index: number) => { cancelMenu(); const c = tabs.open[index]; if (c) void requestClose([c]); };
-  const closeOthers = (index: number) => { cancelMenu(); void requestClose(tabs.open.filter((_, i) => i !== index)); };
+  const closeTab = (index: number) => { cancelOpening(); const c = tabs.open[index]; if (c) void requestClose([c]); };
+  const closeOthers = (index: number) => { cancelOpening(); void requestClose(tabs.open.filter((_, i) => i !== index)); };
 
-  // An explicit tab action drops a pending menu target; the menu's own switches never do.
-  const userActivate = useCallback((index: number) => { cancelMenu(); activate(index); }, [cancelMenu, activate]);
+  const userActivate = useCallback((index: number) => { cancelOpening(); activate(index); }, [cancelOpening, activate]);
   useTabShortcuts(tabCount, userActivate);
 
   const openPicker = () => { setPickerOpen(true); void loadProjects(false); };
@@ -269,9 +308,10 @@ export function App() {
   const hidden = active && tree !== undefined
     ? sessions.filter((s) => s.openedBy === 'user' && sameCheckout(s, active) && !panes(tree).some((p) => p.sessionId === s.id)).map((s) => s.id)
     : [];
+  // The active tab's shells stay detached until it is known which tab is wanted.
+  const waiting = pending !== null || opening;
   const agentsHere = active ? agentShells.hiddenIn(active) : { running: [], ended: [] };
   const agentsHereCount = agentsHere.running.length + agentsHere.ended.length;
-  const confirmLabel = (cs: Checkout[]) => (cs.length === 1 ? `Close ${checkoutLabel(cs[0])}?` : `Close ${cs.length} tabs?`);
 
   return (
     <div className="app">
@@ -295,25 +335,30 @@ export function App() {
             <p>Opening {checkoutLabel(pending)}…</p>
           </div>
         )}
-        {!pending && !active && (
+        {!pending && opening && (
+          <div className="empty" role="status">
+            <p>Opening the linked shell…</p>
+          </div>
+        )}
+        {!waiting && !active && (
           <div className="empty">
             <p>No checkout open.</p>
             <button type="button" className="button button-default" onClick={openPicker}>Open a checkout</button>
           </div>
         )}
-        {!pending && active && gone && (
+        {!waiting && active && gone && (
           <div className="banner" role="status">
             <span>{checkoutLabel(active)} no longer exists in code-conductor ({gone}). Its shells keep running until you close this tab.</span>
             <button type="button" className="button button-outline" onClick={() => closeTab(tabs.active)}>Close tab</button>
           </div>
         )}
-        {!pending && active && hidden.length > 0 && (
+        {!waiting && active && hidden.length > 0 && (
           <div className="banner" role="status">
             <span>{hidden.length} {hidden.length === 1 ? 'shell' : 'shells'} in this checkout {hidden.length === 1 ? 'is' : 'are'} not in this layout.</span>
             <button type="button" className="button button-outline" onClick={() => void showHidden(active, hidden)}>Show</button>
           </div>
         )}
-        {!pending && active && tree === null && (agentsHereCount > 0 || hidden.length === 0) && (
+        {!waiting && active && tree === null && (agentsHereCount > 0 || hidden.length === 0) && (
           <div className="empty">
             {agentsHereCount > 0
               ? <p>No shell shown in {checkoutLabel(active)}. Agents opened {agentsHereCount} here.</p>
@@ -325,7 +370,7 @@ export function App() {
             {note && <p className="empty-note">{note}</p>}
           </div>
         )}
-        {!pending && active && tree && (
+        {!waiting && active && tree && (
           <SplitView
             key={activeKey}
             tree={tree}
@@ -339,7 +384,7 @@ export function App() {
                 focused={pane.id === focused[activeKey!]}
                 onFocus={() => setFocus(active, pane.id)}
                 onSplit={(dir) => void splitPane(active, pane, dir)}
-                onClose={() => closePane(active, pane)}
+                onClose={(shell) => void requestClosePane(active, pane, shell)}
                 onSessionReplaced={(id) => replaceSession(active, pane, id)}
                 onSetAccess={(level) => setAccess(pane.sessionId!, level)}
                 onProblem={setNotice}
@@ -349,16 +394,14 @@ export function App() {
         )}
       </main>
       <CheckoutPicker open={pickerOpen} projects={projects} error={projectsError} sessions={sessions}
-        onRetry={() => void loadProjects(false)} onOpen={(c) => { cancelMenu(); void pick(c); }} onClose={() => setPickerOpen(false)} />
+        onRetry={() => void loadProjects(false)} onOpen={(c) => { cancelOpening(); void pick(c); }} onClose={() => setPickerOpen(false)} />
       {confirm && (
         <ConfirmDialog
-          title={confirmLabel(confirm.checkouts)}
-          body={confirm.running === null
-            ? 'Running shells, if any, will be killed.'
-            : `${confirm.running} running ${confirm.running === 1 ? 'shell' : 'shells'} will be killed.`}
-          confirmLabel="Kill shells and close"
+          title={confirm.title}
+          body={confirm.body}
+          confirmLabel={confirm.confirmLabel}
           onCancel={() => setConfirm(null)}
-          onConfirm={() => { const cs = confirm.checkouts; setConfirm(null); void closeCheckouts(cs); }} />
+          onConfirm={() => { setConfirm(null); confirm.run(); }} />
       )}
     </div>
   );
