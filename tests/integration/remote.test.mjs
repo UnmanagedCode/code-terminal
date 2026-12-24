@@ -34,7 +34,8 @@ test("a project on a provider System opens a shell there, with history under the
 // Invariant: marks cross cc and a provider unharmed, and only once per command.
 test('a shell on a provider System prints the marks of each command', opts, async () => {
   const t = await attach(scratch, await newShell(scratch, { project: 'remote1' }));
-  await t.waitFor(/\x1b\]7717;\d+;P;0;0\x07/);
+  // The text, not its mark: a page that attaches after the first prompt gets a snapshot, which holds no marks.
+  await t.waitFor('$ ');
   const from = t.out.length;
   t.send('(exit 4)\r');
   await t.waitFor(/;P;4;0\x07/);
