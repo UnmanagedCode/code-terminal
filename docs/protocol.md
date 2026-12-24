@@ -98,7 +98,15 @@ All under the plugin root (`/plugins/code-terminal/` inside cc). Bodies are JSON
 
 ## UI route
 
-The page's query string names the active tab: `?project=<name>` is that project's main checkout, `?project=<name>&worktree=<name>` one of its worktrees. No `project` means no active tab. Links in tool results add `&shell=<session id>`, which the page ignores.
+The page's query string names the active tab: `?project=<name>` is that project's main checkout, `?project=<name>&worktree=<name>` one of its worktrees. No `project` means no active tab. Links in tool results add `&shell=<session id>`.
+
+### Shell link
+
+- Read on load and on every `popstate`. A URL with a non-empty `shell` opens no checkout from its `project` and `worktree`: the checkout comes from the shell's row in a fresh `GET api/sessions`.
+- The value is only compared with the listed ids; it goes into no request and no message.
+- The URL is replaced (not pushed) with the active tab's route before the lookup, so Back never repeats a link and the same link works again.
+- An unknown shell, or a failed listing, shows an alert and changes no tab, layout or focus.
+- The latest link wins. A link and a [menu target](#menu-route) replace each other while still pending.
 
 ### Menu route
 
@@ -125,10 +133,11 @@ The manifest's `menuItems` (`Open terminal`, scopes `project` and `worktree`, pa
 
 | Message | When |
 |---|---|
-| text `{type: 'hello', state, title, scrollback, access, openedBy, name}` | first, on attach; the client resets its terminal |
+| text `{type: 'hello', state, title, scrollback, access, openedBy, name, userLine}` | first, on attach; the client resets its terminal |
 | binary | the serialized screen and scrollback (in chunks), then live output |
 | text `{type: 'state', state}` | the session's state changed (exit, failure, end) |
 | text `{type: 'access', access}` | the shell's access level changed |
+| text `{type: 'userLine', open}` | the user's [unfinished line](agent-shells.md#the-user-line-rule) opened or closed: `open` is a boolean and all it tells; at most one per browser message. `hello`'s `userLine` is the value at attach |
 | text `{type: 'detached'}` | another client attached |
 
 **Browser → backend**
