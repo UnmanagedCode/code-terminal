@@ -10,7 +10,8 @@ class FakeSocket {
   onmessage: ((ev: { data: unknown }) => void) | null = null;
   onclose: ((ev: { code: number }) => void) | null = null;
   constructor(readonly url: URL) { FakeSocket.all.push(this); }
-  send() {}
+  sent: unknown[] = [];
+  send(data: unknown) { this.sent.push(data); }
   close() {}
   open() { this.readyState = 1; this.onopen?.(); }
   drop(code: number) { this.readyState = 3; this.onclose?.({ code }); }
@@ -18,6 +19,7 @@ class FakeSocket {
 
 const ID = '0b7c1f5e-3c1a-4c1e-9d2a-1f2e3d4c5b6a';
 let sessions: { id: string }[];
+let colors = { foreground: '#010101', background: '#020202', cursor: '#030303' };
 const fetchMock = vi.fn(async () => new Response(JSON.stringify({ sessions }), { status: 200, headers: { 'content-type': 'application/json' } }));
 
 beforeEach(() => {
@@ -32,7 +34,7 @@ afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 function connect() {
   const states: ConnState['kind'][] = [];
-  const conn = connectSession(ID, () => ({ cols: 80, rows: 24 }), { onHello() {}, onBytes() {}, onState: (s) => states.push(s.kind) });
+  const conn = connectSession(ID, () => ({ cols: 80, rows: 24 }), { onHello() {}, onBytes() {}, onState: (s) => states.push(s.kind) }, () => colors);
   FakeSocket.all[0].open();
   return { conn, states };
 }
@@ -85,5 +87,26 @@ describe('connectSession', () => {
     await vi.advanceTimersByTimeAsync(60_000);
     expect(states.at(-1)).toBe('ended');
     expect(FakeSocket.all).toHaveLength(1);
+  });
+
+  test('every connect promises silence on queries and reports the current colours first', async () => {
+    connect();
+    const first = FakeSocket.all[0];
+    expect(first.url.searchParams.get('replies')).toBe('backend');
+    expect(first.sent).toEqual([JSON.stringify({ type: 'colors', ...colors })]);
+    colors = { foreground: '#111111', background: '#121212', cursor: '#131313' };
+    first.drop(1006);
+    await vi.advanceTimersByTimeAsync(5_000);
+    const again = FakeSocket.all.at(-1)!;
+    expect(again).not.toBe(first);
+    again.open();
+    expect(again.url.searchParams.get('replies')).toBe('backend');
+    expect(again.sent).toEqual([JSON.stringify({ type: 'colors', ...colors })]);
+  });
+
+  test('sendColors reports the colours again on an open connection', () => {
+    const { conn } = connect();
+    conn.sendColors();
+    expect(FakeSocket.all[0].sent).toHaveLength(2);
   });
 });

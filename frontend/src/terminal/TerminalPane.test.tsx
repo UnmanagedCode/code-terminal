@@ -11,6 +11,7 @@ const dataFns = new Set<(d: string) => void>();
 vi.mock('@xterm/xterm', () => ({
   Terminal: class {
     cols = 80; rows = 24; options: Record<string, unknown> = {};
+    parser = { registerCsiHandler() {}, registerDcsHandler() {}, registerOscHandler() {} };
     modes = termModes; element: HTMLElement | undefined; textarea: HTMLTextAreaElement | undefined;
     loadAddon() {} write() {} reset() {} dispose() {} focus() {}
     open(el: HTMLElement) {
@@ -38,8 +39,9 @@ let handlers: ConnHandlers | null = null;
 let titleListener: ((t: string) => void) | null = null;
 const reattach = vi.fn();
 const sendInput = vi.fn();
+const sendColors = vi.fn();
 vi.mock('./socket', () => ({
-  connectSession: (_id: string, _size: unknown, h: ConnHandlers) => { handlers = h; return { sendInput, resize() {}, close() {}, reattach }; },
+  connectSession: (_id: string, _size: unknown, h: ConnHandlers) => { handlers = h; return { sendInput, resize() {}, sendColors, close() {}, reattach }; },
 }));
 
 const { TerminalPane } = await import('./TerminalPane');
@@ -70,6 +72,7 @@ beforeEach(() => {
   dataFns.clear();
   termModes.applicationCursorKeysMode = false;
   sendInput.mockClear();
+  sendColors.mockClear();
   termInput.mockClear();
   stubMatchMedia(false);
   reattach.mockClear();
@@ -127,6 +130,15 @@ describe('TerminalPane', () => {
     act(() => handlers!.onHello({ kind: 'running' }, '<img src=x onerror=alert(1)>'));
     expect(screen.getByText('<img src=x onerror=alert(1)>')).toBeTruthy();
     expect(document.querySelector('img')).toBeNull();
+  });
+
+  test('a theme change reports the new colours to the backend', async () => {
+    renderPane();
+    await waitFor(() => expect(handlers).not.toBeNull());
+    expect(sendColors).not.toHaveBeenCalled();
+    act(() => { document.documentElement.classList.toggle('dark'); });
+    await waitFor(() => expect(sendColors).toHaveBeenCalledTimes(1));
+    document.documentElement.classList.remove('dark');
   });
 
   test('the header buttons have accessible names', () => {
