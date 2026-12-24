@@ -149,27 +149,32 @@ describe('menu placement', () => {
   });
 });
 
-// Invariant: a menu that no longer sits under its opener closes, and focus is never returned to ⋮.
-// The refocus path defers its focus call to a microtask, so the assertions run after microtasks settle.
-test('the menu closes on window resize and on a scroll of the tab strip, leaving focus where it is', async () => {
-  setup();
-  const more = screen.getByRole('button', { name: 'Actions for alpha' });
-  const settle = () => act(async () => { await Promise.resolve(); await Promise.resolve(); });
-  for (const drift of [
-    () => window.dispatchEvent(new Event('resize')),
-    () => screen.getByRole('tablist').dispatchEvent(new Event('scroll')),
-  ]) {
-    fireEvent.click(more);
-    // Focus starts on a menu item, somewhere other than ⋮.
-    expect(document.activeElement?.getAttribute('role')).toBe('menuitem');
-    act(drift);
-    await settle();
-    expect(screen.queryByRole('menu')).toBeNull();
-    expect(document.activeElement).not.toBe(more);
-  }
+// Invariant: a page that resizes or scrolls keeps the menu, under its opener, with its focus.
+test('the menu stays under its opener on window resize and on a scroll of the tab strip', () => {
+  let right = 600;
+  const spy = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    const box = this.classList.contains('menu') ? { left: 0, right: 144, width: 144 } : { left: right - 60, right, width: 60 };
+    return { x: box.left, y: 0, top: 0, bottom: 30, height: 30, toJSON() {}, ...box } as DOMRect;
+  });
+  Object.defineProperty(document.documentElement, 'clientWidth', { configurable: true, value: 1000 });
+  try {
+    setup();
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for alpha' }));
+    const item = document.activeElement;
+    expect(item?.getAttribute('role')).toBe('menuitem');
+    for (const drift of [
+      () => window.dispatchEvent(new Event('resize')),
+      () => screen.getByRole('tablist').dispatchEvent(new Event('scroll')),
+    ]) {
+      right -= 100;
+      act(() => { drift(); });
+      expect(Number.parseFloat(screen.getByRole('menu').style.left)).toBe(right - 144);
+      expect(document.activeElement).toBe(item);
+    }
+  } finally { spy.mockRestore(); }
 });
 
-// Invariant: closing by Escape does return focus to ⋮ (the contrast case of the drift close).
+// Invariant: closing by Escape does return focus to ⋮.
 test('Escape closes the menu and returns focus to ⋮', async () => {
   setup();
   const more = screen.getByRole('button', { name: 'Actions for alpha' });
