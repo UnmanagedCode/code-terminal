@@ -3,16 +3,17 @@ import assert from 'node:assert/strict';
 import {
   CommandTracker, FIRST_PROMPT_MS, NOT_STARTED_MS, RECORDS_MAX, SETTLE_MS, SPLIT_GRACE_MS,
 } from '../lib/commandTracker.js';
+import { LOG_MAX_CHARS, OutputLog } from '../lib/outputLog.js';
 
 const KEY = { keys: true, submitted: false };
 const ENTER = { keys: true, submitted: true };
 
-// A tracker on a hand-driven clock, with an output text the test writes itself.
+// A tracker on a hand-driven clock, with an output log the test prints to.
 function setup({ reportsCommands = true, id = '42' } = {}) {
-  const s = { t: 0, out: '' };
-  const tracker = new CommandTracker({ reportsCommands, now: () => s.t, textFrom: (p) => s.out.slice(p) });
-  const mark = (body, from = id) => tracker.osc(`7717;${from};${body}`, s.out.length);
-  const print = (text) => { s.out += text; tracker.printed(s.out.length); };
+  const s = { t: 0, log: new OutputLog() };
+  const tracker = new CommandTracker({ reportsCommands, now: () => s.t, lastBreak: () => s.log.lastBreak });
+  const mark = (body, from = id) => tracker.osc(`7717;${from};${body}`, s.log.end);
+  const print = (text) => { s.log.append(Buffer.from(text)); tracker.printed(s.log.end); };
   return Object.assign(s, {
     tracker, mark, print,
     wait: (ms) => { s.t += ms; },
@@ -21,11 +22,11 @@ function setup({ reportsCommands = true, id = '42' } = {}) {
     run: (text, status = 0, more = 0) => { mark('C'); print(text); s.prompt(status, more); },
     user: (what = ENTER) => tracker.userInput(what),
     // Types as an agent; returns the record. A character is printed first, so each input has its own position.
-    agent: (text = 'x\r') => { print('.'); tracker.agentInput(s.out.length, text); return tracker.recordAt(s.out.length); },
+    agent: (text = 'x\r') => { print('.'); tracker.agentInput(s.log.end, text); return tracker.recordAt(s.log.end); },
     // [done, reason, [[exitCode, output], …]]
     status(record, opts) {
       const r = tracker.status(record, opts);
-      return [r.done, r.untracked, r.commands.map((c) => [c.exitCode, s.out.slice(c.from, c.to)])];
+      return [r.done, r.untracked, r.commands.map((c) => [c.exitCode, s.log.read(c.from, c.to).text])];
     },
   });
 }
@@ -126,7 +127,7 @@ test('why input cannot be tracked when it is typed', () => {
       const s = setup().ready(); s.user(); s.mark('C'); s.wait(10_000); s.user(KEY); s.wait(SETTLE_MS - 1); s.prompt(); s.wait(SETTLE_MS - 1); return s;
     }],
     ['no prompt shows yet after the user\'s input', 'user-typed', () => { const s = setup().ready(); s.user(); s.mark('C'); s.mark('P;0;0'); s.wait(60_000); return s; }],
-    ['an agent pressed Ctrl+C just now', 'other-input', () => { const s = setup().ready(); s.agent(); s.run(''); s.tracker.agentInput(s.out.length, '\x03'); return s; }],
+    ['an agent pressed Ctrl+C just now', 'other-input', () => { const s = setup().ready(); s.agent(); s.run(''); s.tracker.agentInput(s.log.end, '\x03'); return s; }],
   ];
   for (const [what, why, given] of cases) {
     const s = given();
@@ -175,6 +176,23 @@ test('a user\'s unfinished line that crossed a prompt on its way keeps agents un
   }
 });
 
+// Invariant: the line break that shows such a line counts also after so much output that the log no longer holds it.
+test('a user\'s unfinished line that crossed a prompt blocks also when its text has left the log', () => {
+  const s = setup().ready();
+  s.agent();
+  s.mark('C');
+  s.wait(600);
+  s.user();
+  s.prompt(3);
+  const line = s.log.end;
+  s.print('echo "abc\n> ');
+  s.print('x'.repeat(LOG_MAX_CHARS));
+  assert.equal(s.log.read(line).missed, true);
+  assert.ok(!s.log.read(0).text.includes('\n'));
+  s.wait(SETTLE_MS * 2);
+  assert.deepEqual(s.status(s.agent('"\r')), untracked('user-typed'));
+});
+
 test('input that comes before the first mark ends the record; the user\'s command is never in it', () => {
   for (const [input, why] of [[(s) => s.user(), 'user-typed'], [(s) => s.user(KEY), 'user-typed'], [(s) => s.agent('other\r'), 'other-input']]) {
     const s = setup().ready();
@@ -218,7 +236,7 @@ test('an agent\'s Ctrl+C does not end its own record', () => {
   const s = setup().ready();
   const r = s.agent('sleep 9\r');
   s.mark('C');
-  s.tracker.agentInput(s.out.length, '\x03');
+  s.tracker.agentInput(s.log.end, '\x03');
   s.print('^C');
   s.prompt(130);
   assert.deepEqual(s.status(r), [true, null, [[130, '^C']]]);
@@ -267,7 +285,7 @@ test('marks of another id, and anything not exactly a mark, are ignored', () => 
   const r = s.agent();
   for (const body of ['C', 'E', 'P;0;0']) s.mark(body, '43');
   s.mark('U', '0');
-  for (const text of ['7717;42;C;', '7717;42;P;0', '7717;42;P;0;2', '7717;42;P;1000;0', ' 7717;42;C', '7717;42;c', '7717;x;C', '0;7717;42;C', '7717;42;C\n']) s.tracker.osc(text, s.out.length);
+  for (const text of ['7717;42;C;', '7717;42;P;0', '7717;42;P;0;2', '7717;42;P;1000;0', ' 7717;42;C', '7717;42;c', '7717;x;C', '0;7717;42;C', '7717;42;C\n']) s.tracker.osc(text, s.log.end);
   s.wait(NOT_STARTED_MS);
   assert.deepEqual(s.status(r), untracked('not-started'), 'still at the prompt');
   s.run('mine\n');
@@ -290,20 +308,20 @@ test('fake marks add at most one command per line typed, and old inputs are forg
   const r = s.agent('a\rb\r');
   for (let i = 0; i < 1000; i++) s.run('');
   assert.equal(s.tracker.status(r).commands.length, 2);
-  const kept = Array.from({ length: RECORDS_MAX }, () => { s.agent(); return s.out.length; });
+  const kept = Array.from({ length: RECORDS_MAX }, () => { s.agent(); return s.log.end; });
   assert.equal(s.tracker.recordAt(r.position), null);
   assert.ok(kept.every((p) => s.tracker.recordAt(p)));
 });
 
 test('an input without Enter is no record, and of two at one position the latest counts', () => {
   const s = setup().ready();
-  s.tracker.agentInput(s.out.length, 'half');
-  assert.equal(s.tracker.recordAt(s.out.length), null);
-  s.tracker.agentInput(s.out.length, '\r');
-  const first = s.tracker.recordAt(s.out.length);
-  s.tracker.agentInput(s.out.length, 'b\n');
-  assert.notEqual(s.tracker.recordAt(s.out.length), first);
-  assert.deepEqual(s.status(s.tracker.recordAt(s.out.length)), untracked('other-input'));
+  s.tracker.agentInput(s.log.end, 'half');
+  assert.equal(s.tracker.recordAt(s.log.end), null);
+  s.tracker.agentInput(s.log.end, '\r');
+  const first = s.tracker.recordAt(s.log.end);
+  s.tracker.agentInput(s.log.end, 'b\n');
+  assert.notEqual(s.tracker.recordAt(s.log.end), first);
+  assert.deepEqual(s.status(s.tracker.recordAt(s.log.end)), untracked('other-input'));
 });
 
 // A pseudo-random sequence, the same on every run.
@@ -317,14 +335,19 @@ function random(seed) {
   };
 }
 
+const FLOOD = 'x'.repeat(LOG_MAX_CHARS + 1);
+
 // One random session: the user and an agent type into a model shell that reads
 // whole lines in order, with a delay each way. Returns every command the agent
-// is given, as the true authors of its lines.
-function play(seed) {
+// is given, as the true authors of its lines. With `floods`, commands leave
+// background jobs that print more than the log keeps; `hidden` then counts the
+// agent inputs typed into a line the user left open across a prompt, with the
+// line's text gone from the log.
+function play(seed, { floods = false } = {}) {
   const rnd = random(seed);
   const pick = (...xs) => xs[Math.floor(rnd() * xs.length)];
   // Both ways together stay below SETTLE_MS: that is what the constant promises.
-  const lag = pick(0, 1, 20, 150, 900);
+  const lag = floods ? pick(150, 900) : pick(0, 1, 20, 150, 900);
   const s = setup();
   const events = [];
   let n = 0;
@@ -339,10 +362,13 @@ function play(seed) {
   // Counts commands, so that the end of an interrupted one is not taken for a later one's.
   let nth = 0;
   const send = (run) => at(s.t + lag, run);
+  let promptSeenAt = -Infinity;
+  let userAt = -Infinity;
+  let hidden = 0;
   function prompt() {
     const more = queue.length ? 1 : 0;
     const who = by;
-    send(() => { authors.set(s.out.length, who); s.prompt(0, more); });
+    send(() => { authors.set(s.log.end, who); promptSeenAt = s.t; s.prompt(0, more); });
     mode = 'idle';
     by = [];
     pump();
@@ -350,6 +376,7 @@ function play(seed) {
   function start({ kind, ms }) {
     const me = ++nth;
     send(() => { s.mark('C'); s.print('out\n'); });
+    if (floods && kind === 'run') at(s.t + ms + pick(50, 1000), () => send(() => s.print(FLOOD)));
     mode = kind === 'read' ? 'reading' : 'busy';
     if (mode === 'busy') at(s.t + ms, () => { if (nth === me && mode === 'busy') prompt(); });
     else pump();
@@ -375,7 +402,7 @@ function play(seed) {
     nth++;
     prompt();
   }
-  const line = (who) => ({ who, kind: pick('run', 'run', 'run', 'quote', 'empty', 'read'), ms: pick(0, 5, 300, 4000) });
+  const line = (who) => ({ who, kind: floods ? pick('run', 'quote') : pick('run', 'run', 'run', 'quote', 'empty', 'read'), ms: pick(0, 5, 300, 4000) });
 
   const records = [];
   at(pick(0, 50, 3000), prompt);
@@ -386,8 +413,11 @@ function play(seed) {
       const who = rnd() < 0.45 ? 'user' : 'agent';
       const lines = who === 'user' ? [line(who)] : Array.from({ length: pick(1, 1, 1, 2, 3) }, () => line(who));
       const ctrlC = who === 'user' && rnd() < 0.15;
-      if (who === 'user') s.user();
-      else records.push(s.agent('x\r'.repeat(lines.length)));
+      if (who === 'agent' && mode === 'open' && by.includes('user') && userAt < promptSeenAt && s.t - userAt >= SETTLE_MS && s.log.start > s.log.lastBreak) hidden++;
+      if (who === 'user') {
+        userAt = s.t;
+        s.user();
+      } else records.push(s.agent('x\r'.repeat(lines.length)));
       send(() => { if (ctrlC) interrupt(who); else { queue.push(...lines); pump(); } });
     });
   }
@@ -397,17 +427,28 @@ function play(seed) {
     s.t = e.t;
     e.run();
   }
-  return records.flatMap((r) => s.tracker.status(r).commands.map((c) => authors.get(c.to)));
+  return { given: records.flatMap((r) => s.tracker.status(r).commands.map((c) => authors.get(c.to))), hidden };
 }
 
 // Invariant: whatever the order and the delays, no line of the user's is part of a command an agent is given.
 test('against a model shell, the user\'s command is never given to an agent', () => {
   let given = 0;
   for (let seed = 1; seed <= 3000; seed++) {
-    for (const who of play(seed)) {
+    for (const who of play(seed).given) {
       assert.ok(who?.length && !who.includes('user'), `seed ${seed}: an agent got a command typed by ${who}`);
       given++;
     }
   }
   assert.ok(given > 1000, `only ${given} commands were given, so the test shows little`);
+});
+
+// Invariant: the same holds when the log has dropped the text around the prompt.
+test('against a model shell with more output than the log keeps, the user\'s command is never given to an agent', () => {
+  let hidden = 0;
+  for (let seed = 1; seed <= 120; seed++) {
+    const played = play(seed, { floods: true });
+    for (const who of played.given) assert.ok(who?.length && !who.includes('user'), `seed ${seed}: an agent got a command typed by ${who}`);
+    hidden += played.hidden;
+  }
+  assert.ok(hidden > 0, 'no agent typed into a hidden line, so the test shows nothing');
 });

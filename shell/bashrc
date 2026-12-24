@@ -20,13 +20,14 @@ if [ "${BASH_VERSINFO[0]}" -gt 4 ] || { [ "${BASH_VERSINFO[0]}" -eq 4 ] && [ "${
   # Without \[ \]: PS0 would print those as control characters.
   __code_terminal_ran='\e]7717;'$__code_terminal_id';C\a'
   __code_terminal_prompt() {
-    # `local -` keeps the user's shell options; the redirection hides set -x.
-    { local code=$? more=0 -; set +eux; } 2>/dev/null
+    # `local -` keeps the user's shell options.
+    local code=$? more=0 -
+    set +eux
     {
       # Sees whole lines typed ahead.
       read -t 0 && more=1
       printf '\e]7717;%s;P;%s;%s\a' "$__code_terminal_id" "$code" "$more"
-    } 2>/dev/null </dev/tty >/dev/tty
+    } </dev/tty >/dev/tty
     history -a; history -c; history -r
     [[ ${PS0-} == *"$__code_terminal_ran"* ]] || PS0=${PS0-}$__code_terminal_ran
     return "$code"
@@ -35,6 +36,8 @@ else
   printf '\033]7717;0;U\a'
 fi
 # First, so that it sees the command's status, which it hands on to the user's own
-# hooks. A nested bash can inherit an exported PROMPT_COMMAND: it shares history
+# hooks. `&& :` keeps that status from ending the shell under set -e and from
+# running an ERR trap. The redirection hides the hook's set -x trace; the user's
+# part keeps its stderr. A nested bash can inherit an exported PROMPT_COMMAND: it shares history
 # and prints no marks. A PROMPT_COMMAND array keeps its other elements.
-PROMPT_COMMAND='case $$ in "${__code_terminal_pid-}") __code_terminal_prompt;; *) history -a; history -c; history -r;; esac'"${PROMPT_COMMAND:+; $PROMPT_COMMAND}"
+PROMPT_COMMAND='{ case $$ in "${__code_terminal_pid-}") __code_terminal_prompt && :;; *) history -a; history -c; history -r;; esac; } 2>/dev/null'"${PROMPT_COMMAND:+; $PROMPT_COMMAND}"

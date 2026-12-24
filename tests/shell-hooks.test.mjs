@@ -130,6 +130,38 @@ for (const name of Object.keys(SHELLS)) {
     }
 
     if (name === 'bash') {
+      // Invariant: the prompt hook never fails by itself, so only the user's own failures end the shell or reach their trap.
+      it('set -e at the prompt ends the shell only for what it ends without the integration', '', async (s) => {
+        await result(s, 'set -e');
+        for (const [line, code] of [['! true', 1], ['(exit 3) && true', 3], ['echo alive', 0]]) {
+          const [reason, , commands] = await s.wait(s.agent(`${line}\r`));
+          assert.deepEqual([reason, commands.map((c) => c[0])], ['command', [code]], line);
+        }
+        assert.deepEqual(await s.wait(s.agent('false\r')), ['exit', null, []]);
+        assert.equal(s.session.state.code, 1);
+      });
+      for (const errtrace of ['', 'set -E; ']) {
+        it(`an ERR trap runs once per failing command (${errtrace || 'default'})`, `${errtrace}trap 'echo "$BASH_COMMAND" >>"$HOME/failed"' ERR`, async (s) => {
+          for (const [line, code] of [['false', 1], ['(exit 3)', 3], ['(exit 4) && true', 4], ['true', 0]]) assert.deepEqual((await result(s, line)).map((c) => c[0]), [code], line);
+          await s.prompt();
+          assert.equal(fs.readFileSync(path.join(s.home, 'failed'), 'utf8').split('\n').filter((l) => l !== '').join(), 'false,( exit 3 )');
+        });
+      }
+
+      // Invariant: under set -x only the user's own commands and hooks are traced, and their hooks keep stderr.
+      it('set -x traces nothing of the integration', `PROMPT_COMMAND='echo hook-out; echo hook-err >&2'`, async (s) => {
+        const at = s.agent('set -x\r');
+        await s.wait(at);
+        assert.deepEqual(await result(s, 'echo a; (exit 4)'), [[4, '+ echo a\na\n+ exit 4\n']]);
+        const next = s.agent('true\r');
+        await s.wait(next);
+        await s.prompt(next);
+        const { text } = s.session.output.read(at);
+        assert.doesNotMatch(text, /code_terminal|history|case|BASHPID/);
+        assert.deepEqual([...new Set(text.match(/^\++ .*$/gm))].sort(), ['+ echo a', '+ exit 4', '+ true', '++ echo hook-err', '++ echo hook-out']);
+        assert.match(text, /^hook-err$/m);
+      });
+
       it('a DEBUG trap sees the user\'s commands as before', 'trap \'echo "$BASH_COMMAND" >>"$HOME/trapped"\' DEBUG', async (s) => {
         assert.deepEqual(await result(s, 'echo one'), [[0, 'one\n']]);
         assert.deepEqual(await result(s, '(exit 2)'), [[2, '']]);

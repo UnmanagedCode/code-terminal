@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { FIRST_PROMPT_MS, NOT_STARTED_MS, SPLIT_GRACE_MS } from '../lib/commandTracker.js';
+import { LOG_MAX_CHARS } from '../lib/outputLog.js';
 import { Session } from '../lib/session.js';
 import { waitForShell } from '../lib/shellWait.js';
 import { createTools } from '../lib/tools.js';
@@ -179,6 +180,25 @@ test('command: the finished command ends the wait with its exit code and output,
   assert.deepEqual([r.match, r.output], [null, 'make\nbuilt\n$ ']);
   assert.deepEqual(ended(await waitFor().done), ended(r));
   assert.deepEqual([clock.pending(), listeners()], [0, 0]);
+});
+
+// Invariant: an agent is told whenever a command's output is not all there.
+test('missed tells that part of a command\'s output was discarded, also the part before since', async () => {
+  const long = typedInto('make\r');
+  long.print(`${MARK('C')}first${'x'.repeat(LOG_MAX_CHARS)}${PROMPT()}`);
+  const r = await long.w.done;
+  assert.deepEqual([r.reason, r.missed, r.commands[0].output.includes('first')], ['command', true, false]);
+
+  const s = setup({ reportsCommands: true });
+  s.print(`${PROMPT()}${'x'.repeat(LOG_MAX_CHARS)}`);
+  const since = s.session.type(Buffer.from('\r'));
+  s.print(`\r\n${PROMPT()}`);
+  const empty = await s.wait({ typed: s.session.commands.recordAt(since), since }).done;
+  assert.deepEqual([empty.commands[0].exitCode, empty.output, empty.missed], [null, '\n$ ', true]);
+
+  const whole = typedInto('x\r');
+  whole.print(`${MARK('C')}out${PROMPT()}`);
+  assert.equal((await whole.w.done).missed, false);
 });
 
 test('text wins over command, command over exit, exit over untracked, untracked over quiet', async () => {

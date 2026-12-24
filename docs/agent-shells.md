@@ -79,7 +79,7 @@ A shell's output is also kept as plain text (`lib/outputLog.js`), addressed by *
 
 - Escape sequences are dropped, also when split across messages. A line break is one newline; a carriage return that rewrites a line starts a new one; cursor-right becomes spaces; other cursor moves start a new line unless the text is already at the start of one.
 - A carriage return at the very end of the output is not a newline yet: it could be the first half of a line break, and positions must not shift. It becomes one when more output arrives.
-- The last `LOG_MAX_CHARS` characters are kept. A `since` older than that sets `missed`.
+- The last `LOG_MAX_CHARS` characters are kept. A `since` older than that sets `missed`; in `wait_shell`, so does a command whose output is not all kept.
 - `type_shell` returns the position just **before** its input, `read_shell` one that its screen is never older than. Passing either as `since` misses nothing.
 - Full-screen programs repaint, so their output text is fragments: read the screen instead.
 
@@ -130,7 +130,8 @@ A shell's output is also kept as plain text (`lib/outputLog.js`), addressed by *
 | `full-screen` | the command runs and shows a full-screen program |
 
 - `not-started`, `full-screen` and a late first prompt hold for the moment only: a later wait with the same `since` can still get the result.
-- Input that arrives while the agent's command runs does not take that command away, only the lines after it. An agent's own Ctrl+C takes nothing away.
+- Input that arrives while the agent's command runs does not take that command away, only the lines after it.
+- An agent's own Ctrl+C does not take its running command away either, but it counts as other input for the **next** one: a line typed less than `SETTLE_MS` after the Ctrl+C, or after the prompt that follows it, is `other-input`.
 - **An Enter that crosses a prompt:** when the user's Enter came less than `SETTLE_MS` before a prompt and may not be answered, a line break in the output after that prompt counts as their unfinished line, and agents get `user-typed` until the next command. A prompt of several lines looks the same, so there one agent input goes untracked.
 - After a multi-line input whose lines were one command, the wait ends `SPLIT_GRACE_MS` after the prompt.
 
@@ -148,7 +149,7 @@ A shell's output is also kept as plain text (`lib/outputLog.js`), addressed by *
 
 ## The user-line rule
 
-`type_shell` is refused with `USER_TYPING` while the user has an unfinished line, so an agent's text never lands in the user's half-typed command. The check and the send happen in one synchronous step.
+`type_shell` is refused with `USER_TYPING` while the user has an unfinished line, so an agent's text does not land in the user's half-typed line. The check and the send happen in one synchronous step.
 
 `UserLine` (`lib/userLine.js`) counts the characters on the line from what the browser sends. It keeps the count only, never the characters, and agents see only whether a line is open.
 
@@ -163,6 +164,7 @@ A shell's output is also kept as plain text (`lib/outputLog.js`), addressed by *
 
 - **No time limit:** a half line stays open when the browser closes or detaches.
 - **A returning prompt does not close it:** text typed while a command ran is not yet visible to the shell when it prints its prompt, and then appears on the new line. An agent's text would land in it.
+- **Limit:** Enter closes the line also inside an open quote or block (`for i in 1 2`, `echo "abc`). `type_shell` is then accepted, and an agent's text becomes part of the user's unfinished command.
 - **Programs:** the same rule holds inside a program, a password prompt included. After a lone key there (`y` at a prompt, `j` in `less`) agents stay blocked until Enter, Ctrl+C, or the end of the full-screen program.
 - **Leaving full screen** closes the line, unless the user pressed **two or more** keys within `TYPE_AHEAD_MS` before it: those may be type-ahead for the shell. One recent key counts as the one that quit the program (`q` in `less`).
   - **Still blocked:** quits of several keys in that time, such as tmux's Ctrl+B `d`, or movement keys right before `q`. Enter in the shell frees it.
