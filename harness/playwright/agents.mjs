@@ -31,6 +31,15 @@ export async function choose(page, pane, label, press = (l) => l.click()) {
   await until(async () => (await accessSwitch(pane).getAttribute('aria-label')).startsWith(`Agent access: ${label}`), `the switch to show ${label}`);
 }
 
+// Inside one of the page's sentences, `name` is painted as a unit of its own.
+export async function assertSetApart(sentence, name) {
+  const looks = await sentence.locator('bdi').filter({ hasText: name }).evaluate((el) => {
+    const [own, around] = [getComputedStyle(el), getComputedStyle(el.parentElement)];
+    return { text: el.textContent, clear: own.backgroundColor === 'rgba(0, 0, 0, 0)', same: own.backgroundColor === around.backgroundColor };
+  });
+  assert.deepEqual(looks, { text: name, clear: false, same: false });
+}
+
 // The header's layout, measured: its width in rem, and what a check needs to know of each part.
 export const headerFacts = (pane) => pane.locator('.pane-header').evaluate((header) => {
   const rem = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
@@ -79,7 +88,7 @@ export function assertVariant(f, what, { agent, held }) {
     const lines = f.remedy.top >= f.why.bottom - 1 ? 2 : 1;
     assert.equal(lines, f.rem >= 44 ? 1 : 2, `${at}: the hint's lines`);
   }
-  assert.equal(f.splits, f.rem >= 9 ? 2 : 0, `${at}: the split buttons`);
+  assert.equal(f.splits, f.rem >= 9.5 ? 2 : 0, `${at}: the split buttons`);
   assert.equal(f.header.height, 32, `${at}: the header's height`);
 }
 

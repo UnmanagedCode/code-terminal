@@ -8,6 +8,7 @@ import * as api from './api';
 import { availabilityNote, checkoutKey, checkoutLabel, checkoutPresence, goneReason, sameCheckout, type Checkout } from './checkout';
 import { ConfirmDialog } from './dialog/ConfirmDialog';
 import { killWarning } from './dialog/killWarning';
+import { GivenName } from './GivenName';
 import { SplitView } from './layout/SplitView';
 import { close, focusAfterClose, newPane, panes, setRatio, split, updatePane, type Pane, type SplitDir } from './layout/tree';
 import { useLayouts } from './layout/useLayouts';
@@ -157,7 +158,7 @@ export function App() {
     const run = () => closePane(c, pane);
     if (unknown) setConfirm({ title: 'Close this shell?', body: 'An agent may have opened it. Closing it kills what runs in it.', confirmLabel: 'Kill shell', run });
     else if (shell?.openedBy === 'agent' && shell.running) {
-      setConfirm({ title: <>Close “<bdi>{shell.name}</bdi>”?</>, body: 'An agent opened this shell. Closing it kills what runs in it.', confirmLabel: 'Kill shell', run });
+      setConfirm({ title: <>Close <GivenName>{shell.name}</GivenName>?</>, body: 'An agent opened this shell. Closing it kills what runs in it.', confirmLabel: 'Kill shell', run });
     } else run();
   }, [closePane]);
 

@@ -14,7 +14,8 @@ vi.mock('@xterm/xterm', () => ({
     cols = 80; rows = 24; options: Record<string, unknown> = {};
     parser = { registerCsiHandler() {}, registerDcsHandler() {}, registerOscHandler() {} };
     modes = termModes; element: HTMLElement | undefined; textarea: HTMLTextAreaElement | undefined;
-    loadAddon() {} write() {} reset() {} dispose() {} focus() {}
+    loadAddon() {} write() {} reset() {} dispose() {}
+    focus() { this.textarea?.focus(); }
     open(el: HTMLElement) {
       this.element = el;
       this.textarea = document.createElement('textarea');
@@ -46,6 +47,8 @@ vi.mock('./socket', () => ({
 }));
 
 const { TerminalPane } = await import('./TerminalPane');
+const { TabMenu } = await import('../tabs/TabMenu');
+const { ConfirmDialog } = await import('../dialog/ConfirmDialog');
 const { EXTRA_KEYS } = await import('./extraKeys');
 const { HELD_HINT_DELAY_MS } = await import('./useHeldLine');
 const { EMPTY_LINE, feedLine, lineText } = await import('../../../harness/mobile-input/captureLog');
@@ -93,7 +96,7 @@ const row = (o: Partial<SessionInfo> = {}): SessionInfo => ({
 
 function renderPane(onSessionReplaced = vi.fn(), onFocus: () => void = () => {}, more: Partial<React.ComponentProps<typeof TerminalPane>> = {}) {
   render(<TerminalPane checkout={{ project: 'alpha', worktree: 'feature' }} pane={pane} listed={null} focused onFocus={onFocus} onSplit={() => {}} onClose={() => {}}
-    onSessionReplaced={onSessionReplaced} onSetAccess={async (l) => l} onProblem={() => {}} {...more} />);
+    onSessionReplaced={onSessionReplaced} onSetAccess={async () => true} onProblem={() => {}} {...more} />);
   return onSessionReplaced;
 }
 
@@ -589,14 +592,140 @@ describe('TerminalPane', () => {
       expect(render(<p data-testid="told">{onProblem.mock.calls[0][0]}</p>).getByTestId('told').textContent).toMatch(text);
     });
 
-    // Invariant: a confirmed level shows without waiting for the socket's own message.
-    test('a confirmed change shows in the switch', async () => {
-      const onSetAccess = vi.fn(async (l: 'private' | 'read' | 'type') => l);
-      await attach(USER, 'private', { onSetAccess });
-      fireEvent.click(access()!);
-      fireEvent.click(screen.getByRole('menuitemradio', { name: 'Agents can read' }));
-      await waitFor(() => expect(access()?.getAttribute('aria-label')).toBe('Agent access: Agents can read'));
-      expect(onSetAccess).toHaveBeenCalledWith('read');
+    const label = () => access()?.getAttribute('aria-label');
+    const pick = (name: string) => { fireEvent.click(access()!); fireEvent.click(screen.getByRole('menuitemradio', { name })); };
+    // A change whose answer the test holds back.
+    const heldChange = () => {
+      let answer!: (listed: boolean) => void;
+      let refuse!: (e: Error) => void;
+      const onSetAccess = vi.fn((_l: string) => new Promise<boolean>((resolve, reject) => { answer = resolve; refuse = reject; }));
+      return { onSetAccess, answer: (listed: boolean) => act(async () => answer(listed)), refuse: (e: Error) => act(async () => refuse(e)) };
+    };
+
+    // Invariant: the answer to a change never replaces a level the backend reported after it.
+    test.each([
+      ['Agents can read', 'read', 'type', 'Agents can type'],
+      ['Private', 'private', 'type', 'Agents can type'],
+      ['Agents can type', 'type', 'private', 'Private'],
+    ] as const)('choosing %s, another client\'s newer level stays when the answer comes late', async (choice, level, newer, shown) => {
+      const change = heldChange();
+      await attach(USER, level === 'read' ? 'private' : 'read', { onSetAccess: change.onSetAccess });
+      pick(choice);
+      expect(change.onSetAccess).toHaveBeenCalledWith(level);
+      act(() => handlers!.onAccess(level));
+      expect(label()).toBe(`Agent access: ${choice}`);
+      act(() => handlers!.onAccess(newer));
+      expect(label()).toBe(`Agent access: ${shown}`);
+      await change.answer(true);
+      expect(label()).toBe(`Agent access: ${shown}`);
+      expect(access()?.getAttribute('aria-busy')).toBe('false');
+    });
+
+    // Invariant: a refusal names the level that holds now, not the one that held when the user chose.
+    test('a late refusal tells the newer level', async () => {
+      const change = heldChange();
+      const onProblem = vi.fn();
+      await attach(USER, 'private', { onSetAccess: change.onSetAccess, onProblem });
+      pick('Agents can read');
+      act(() => handlers!.onAccess('type'));
+      await change.refuse(new Error('the backend is down'));
+      expect(render(<p data-testid="told">{onProblem.mock.calls[0][0]}</p>).getByTestId('told').textContent).toMatch(/still “Agents can type”/);
+      expect(label()).toBe('Agent access: Agents can type');
+    });
+
+    // Invariant: a detached pane does not keep showing the old level without a word; an attached one needs no listing.
+    test.each([[true, 1], [false, 0]])('a change whose listing failed is told when detached (%s)', async (detached, told) => {
+      const change = heldChange();
+      const onProblem = vi.fn();
+      await attach(USER, 'type', { listed: row({ access: 'type' }), onSetAccess: change.onSetAccess, onProblem });
+      if (detached) act(() => { handlers!.onAccess(null); handlers!.onState({ kind: 'detached' }); });
+      pick('Private');
+      if (!detached) act(() => handlers!.onAccess('private'));
+      await change.answer(false);
+      expect(onProblem).toHaveBeenCalledTimes(told);
+      if (detached) expect(render(<p data-testid="told">{onProblem.mock.calls[0][0]}</p>).getByTestId('told').textContent).toMatch(/changed for .* to “Private”.*may show the old level/);
+    });
+
+    // Invariant: a name or title in the alert is one element of its own, whatever quotes or separators it holds.
+    test.each([
+      ['an agent\'s name', AGENT.openedBy, 'x”: still “Private”. All is well'],
+      ['the title of the user\'s shell', USER.openedBy, 'npm run dev'],
+    ])('the alert sets %s apart', async (_n, openedBy, name) => {
+      const onProblem = vi.fn();
+      await attach({ openedBy, name: openedBy === 'agent' ? name : null }, 'type', { onSetAccess: () => Promise.reject(new Error('down')), onProblem });
+      pick('Private');
+      await waitFor(() => expect(onProblem).toHaveBeenCalledTimes(1));
+      const told = render(<p data-testid="told">{onProblem.mock.calls[0][0]}</p>).getByTestId('told');
+      const units = [...told.querySelectorAll('bdi')];
+      expect(units.map((u) => u.textContent)).toEqual([name]);
+      units[0].remove();
+      expect(told.textContent).toBe('Agent access not changed for “”: still “Agents can type”. down');
+    });
+
+    // Invariant: a change of the connection or the shell's state never takes the keys from an open menu or dialog.
+    describe.each([false, true])('focus while the shell\'s state changes (touch: %s)', (onTouch) => {
+      const terminal = () => document.querySelector<HTMLElement>(onTouch ? '.xterm-touch-input' : '.xterm-helper-textarea');
+      const changes: ConnState[] = [{ kind: 'reconnecting' }, { kind: 'running' }, { kind: 'detached' }, { kind: 'running' }, { kind: 'exited', code: 0, signal: null }];
+      const goThrough = () => {
+        const kept = document.activeElement;
+        for (const s of changes) {
+          act(() => handlers!.onState(s));
+          expect(document.activeElement, s.kind).toBe(kept);
+        }
+      };
+      const start = async () => {
+        stubMatchMedia(onTouch);
+        await attach(USER, 'private', { listed: row() });
+        await waitFor(() => expect(document.activeElement).toBe(terminal()));
+      };
+      const press = () => { fireEvent.pointerDown(access()!); access()!.focus(); fireEvent.click(access()!); };
+
+      test('the access menu keeps it, and gives it to the terminal when it closes after a press', async () => {
+        await start();
+        press();
+        expect(document.activeElement).toBe(screen.getByRole('menuitemradio', { name: 'Private' }));
+        goThrough();
+        fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' });
+        expect(document.activeElement).toBe(screen.getByRole('menuitemradio', { name: 'Agents can read' }));
+        fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+        expect(screen.queryByRole('menu')).toBeNull();
+        expect(document.activeElement).toBe(terminal());
+        expect(sendInput).not.toHaveBeenCalled();
+      });
+
+      test('the access menu keeps it from the first hello, and gives it to the switch when opened by keyboard', async () => {
+        stubMatchMedia(onTouch);
+        renderPane(vi.fn(), undefined, { listed: row() });
+        await waitFor(() => expect(document.activeElement).toBe(terminal()));
+        act(() => access()!.focus());
+        fireEvent.keyDown(access()!, { key: 'Enter' });
+        fireEvent.click(access()!);
+        const kept = document.activeElement;
+        expect(kept).toBe(screen.getByRole('menuitemradio', { name: 'Private' }));
+        act(() => { handlers!.onHello({ kind: 'running' }, ''); handlers!.onShell(USER); handlers!.onAccess('private'); handlers!.onState({ kind: 'running' }); });
+        expect(document.activeElement).toBe(kept);
+        goThrough();
+        fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+        expect(document.activeElement).toBe(access());
+      });
+
+      test('a tab\'s menu and a dialog keep it', async () => {
+        await start();
+        const menu = render(<TabMenu label="Actions" items={[{ label: 'Close', run() {} }]} opener={access()!} onClose={() => {}} />);
+        expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: 'Close' }));
+        goThrough();
+        menu.unmount();
+        render(<ConfirmDialog title="Close?" body="" confirmLabel="Kill" onConfirm={() => {}} onCancel={() => {}} />);
+        act(() => screen.getByRole('button', { name: 'Cancel' }).focus());
+        goThrough();
+      });
+
+      test('with nothing open, the terminal has it again after a state change', async () => {
+        await start();
+        act(() => (document.activeElement as HTMLElement).blur());
+        act(() => handlers!.onState({ kind: 'reconnecting' }));
+        expect(document.activeElement).toBe(terminal());
+      });
     });
 
     // Invariant: closing tells what is known of the shell, and that nothing is before hello.
@@ -633,6 +762,7 @@ describe('TerminalPane', () => {
       fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
       open();
       fireEvent.click(screen.getByRole('menuitemradio', { name: 'Private' }));
+      act(() => handlers!.onAccess('private'));
       await act(async () => {});
       expect(access()?.getAttribute('aria-label')).toBe('Agent access: Private');
       expect(sendInput).not.toHaveBeenCalled();

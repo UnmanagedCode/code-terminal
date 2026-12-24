@@ -242,6 +242,18 @@ button, select { font: inherit; }
 .pane-hint svg, .menu-held svg { flex: none; color: var(--warning); }
 .hint-why { font-weight: 500; }
 
+/* A name from an agent or a program inside one of the page's sentences: one unit, on every line it wraps to */
+.given-name {
+  padding: 0.0625rem 0.25rem;
+  border-radius: 0.25rem;
+  background: color-mix(in oklab, var(--foreground) 12%, transparent);
+  color: var(--foreground);
+  font-weight: 600;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  overflow-wrap: anywhere;
+}
+
 /* The access switch: an outlined button inside a hit area of the header's full height */
 .access-switch {
   --access-edge: color-mix(in oklab, var(--muted-foreground) 45%, transparent);
@@ -316,7 +328,7 @@ button, select { font: inherit; }
   .pane-actions > .icon-button { width: 1.5rem; }
   .pane-bar { gap: 0.125rem; padding-left: 0.25rem; }
 }
-@container (max-width: 8.99rem) {
+@container (max-width: 9.49rem) {
   .pane-split { display: none; }
 }
 @media (hover: none) {

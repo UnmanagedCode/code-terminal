@@ -132,6 +132,7 @@ $HOME/.local/state/code-terminal/       same shell/ and history/ on any other Sy
 | `tabs/TabBar.tsx`, `TabMenu.tsx` | the tab strip with the count of hidden agent shells, and a tab's menu items |
 | `agents/useAgentShells.ts`, `AgentNotice.tsx` | which agent shells no pane shows: the one to announce, dismissals, those of a checkout (only once its layout is known); the notice row |
 | `agents/AgentMark.tsx` | the violet chip (`--agent` in `index.css`) |
+| `GivenName.tsx` | a shell's name or title inside one of the page's sentences, set apart as one unit |
 | `untrusted.ts` | `plainText`: agents' and programs' text for attributes and accessible names |
 | `tabs/useTabShortcuts.ts` | Ctrl/⌘+digit on `window` in the capture phase, swallowing the key: xterm turns Ctrl+2…8 into control bytes and stops the event, so a bubbling listener never sees it inside a terminal |
 | `picker/CheckoutPicker.tsx` | grouping, filter, availability, live counts |
@@ -158,7 +159,7 @@ $HOME/.local/state/code-terminal/       same shell/ and history/ on any other Sy
 | `terminal/ExtraKeysBar.tsx` | the bar; `pointerdown` is prevented so focus stays, the action fires on `click` |
 | `terminal/theme.ts` | host tokens → hex via a one-pixel canvas (xterm cannot parse oklch); follows theme flips |
 
-**The access level a pane shows** is what its socket last said (`hello`, `access`), else the `access` of the shell's row in the poll, else none. A closed socket clears the first, since changes then go unheard. A change goes through `PUT api/sessions/:id/access` and shows only once confirmed; `setAccess` waits for a fresh listing, so the fallback is not older than the change.
+**The access level a pane shows** is what its socket last said (`hello`, `access`), else the `access` of the shell's row in the poll, else none. A closed socket clears the first, since changes then go unheard. A change goes through `PUT api/sessions/:id/access` whose answer sets no level: the socket's `access` message comes before it, and a newer one may too. `setAccess` then fetches the listing for a detached pane, and tells whether that worked.
 
 ## Tests
 

@@ -54,9 +54,9 @@ export const createSession = (c: Checkout, size: { cols: number; rows: number })
   call<{ id: string }>('POST', 'api/sessions', { project: c.project, worktree: c.worktree, cols: size.cols, rows: size.rows }).then((r) => r.id);
 export const killSession = (id: string) => call<null>('DELETE', `api/sessions/${encodeURIComponent(id)}`, undefined, { keepalive: true });
 
-// Resolves with the level the backend confirmed.
+// Resolves once the backend confirmed the level.
 export const putAccess = (id: string, access: AccessLevel, signal: AbortSignal) =>
-  call<{ access: AccessLevel }>('PUT', `api/sessions/${encodeURIComponent(id)}/access`, { access }, { signal }).then((r) => r.access);
+  call<unknown>('PUT', `api/sessions/${encodeURIComponent(id)}/access`, { access }, { signal });
 // Whether a request failed because its `AbortSignal.timeout` passed: it may still have taken effect.
 export const isTimeout = (e: unknown): boolean => e instanceof DOMException && e.name === 'TimeoutError';
 

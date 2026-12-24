@@ -39,14 +39,29 @@ test('a listing older than the newest accepted one is ignored', async () => {
   expect(level()).toBe('type');
 });
 
-// Invariant: a change settles only once the list shows it, so the switch cannot fall back to the old level.
-test('a confirmed change resolves with the backend\'s level, after a fresh listing', async () => {
+// Invariant: a change settles only once the list was fetched again, and the list shows what that listing says, not what was asked for.
+test('a confirmed change resolves after a fresh listing, whose level is the one listed', async () => {
   const { level, hook } = await start();
-  let got: AccessLevel | null = null;
+  let got: boolean | null = null;
   await act(async () => { void hook().setAccess('s1', 'read').then((l) => { got = l; }); });
   expect(got).toBeNull();
+  await listings[1]('type');
+  expect(got).toBe(true);
+  expect(level()).toBe('type');
+});
+
+// Invariant: a confirmed change whose listing failed is told apart, and the next good listing brings the level.
+test('a confirmed change whose listing fails says so, and the next good listing shows the level', async () => {
+  const { level, hook } = await start();
+  const real = globalThis.fetch;
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit = {}) => (init.method === 'PUT' ? real(url, init) : json(502, { code: 'X', error: 'down' }))));
+  let got: boolean | null = null;
+  await act(async () => { got = await hook().setAccess('s1', 'read'); });
+  expect(got).toBe(false);
+  expect(level()).toBe('private');
+  vi.stubGlobal('fetch', real);
+  act(() => { void hook().refresh(); });
   await listings[1]('read');
-  expect(got).toBe('read');
   expect(level()).toBe('read');
 });
 

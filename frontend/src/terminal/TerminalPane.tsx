@@ -8,6 +8,7 @@ import '@xterm/xterm/css/xterm.css';
 import { clampTitle, SCROLLBACK_LINES, type AccessLevel } from '../../../shared/terminal.js';
 import { createSession, isTimeout, type SessionInfo, type ShellOrigin } from '../api';
 import { checkoutLabel, type Checkout } from '../checkout';
+import { GivenName } from '../GivenName';
 import type { Pane, SplitDir } from '../layout/tree';
 import { plainText } from '../untrusted';
 import { AccessSwitch, accessLabel } from './AccessSwitch';
@@ -39,10 +40,13 @@ type Props = {
   // `null`: the backend has not said yet what shell this is.
   onClose(shell: PaneShell | null): void;
   onSessionReplaced(sessionId: string): void;
-  // Resolves with the level the backend confirmed, rejects when it did not.
-  onSetAccess(level: AccessLevel): Promise<AccessLevel>;
+  // Resolves once the backend confirmed the level, with whether `listed` is as new as that; rejects when it did not confirm.
+  onSetAccess(level: AccessLevel): Promise<boolean>;
   onProblem(message: ReactNode): void;
 };
+
+// Whether a menu or dialog is open, anywhere on the page.
+const popupOpen = () => document.querySelector('[role="menu"], dialog[open]') !== null;
 
 function fontsReady(): Promise<unknown> {
   return document.fonts?.load(`13px ${TERMINAL_FONT}`).catch(() => undefined) ?? Promise.resolve();
@@ -188,8 +192,10 @@ export function TerminalPane({ checkout, pane, listed, focused, onFocus, onSplit
     };
   }, [touch, opened]);
 
+  // `state.kind`: Restart and Reattach here go away with the focus they had. An open menu or
+  // dialog keeps the keys, which would otherwise go to the shell; closing it says where focus goes.
   useEffect(() => {
-    if (focused) (touchInput.current ?? term.current)?.focus();
+    if (focused && !popupOpen()) (touchInput.current ?? term.current)?.focus();
   }, [focused, state.kind, opened, touch]);
 
   function sendExtraKey(id: ExtraKeyId) {
@@ -224,15 +230,23 @@ export function TerminalPane({ checkout, pane, listed, focused, onFocus, onSplit
   const held = useHeldLine(lineOpen && access === 'type' && state.kind === 'running');
   const shownTitle = title || (agentName === null ? checkoutLabel(checkout) : '');
 
+  // What the pane shows by the time a change is answered.
+  const now = useRef({ heard, access });
+  now.current = { heard, access };
+
+  // The answer sets no level: an attached pane hears every change, in order, from its socket,
+  // and this answer may come after a newer one. A detached pane reads the listing.
   async function changeAccess(level: AccessLevel) {
-    const over = conn.current;
+    const name = <GivenName>{agentName || shownTitle}</GivenName>;
     try {
-      const confirmed = await onSetAccess(level);
-      if (conn.current === over) setHeard((h) => (h === null ? null : confirmed));
+      const listedAgain = await onSetAccess(level);
+      if (!listedAgain && now.current.heard === null) {
+        onProblem(<>Agent access changed for {name} to “{accessLabel(level)}”, but the list of shells could not be loaded: the switch may show the old level until it is.</>);
+      }
     } catch (e) {
       onProblem(isTimeout(e)
         ? 'No answer in time. The switch shows the last confirmed level.'
-        : <>Agent access not changed for <bdi>{agentName || shownTitle}</bdi>: still “{accessLabel(access!)}”. {e instanceof Error ? e.message : String(e)}</>);
+        : <>Agent access not changed for {name}{now.current.access && <>: still “{accessLabel(now.current.access)}”</>}. {e instanceof Error ? e.message : String(e)}</>);
     }
   }
 

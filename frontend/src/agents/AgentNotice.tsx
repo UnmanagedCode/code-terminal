@@ -1,5 +1,6 @@
 import type { SessionInfo } from '../api';
 import { checkoutLabel } from '../checkout';
+import { GivenName } from '../GivenName';
 import { CloseIcon } from '../icons';
 import { accessLabel } from '../terminal/AccessSwitch';
 import { AgentMark } from './AgentMark';
@@ -17,7 +18,7 @@ export function AgentNotice({ shell, more, onShow, onDismiss }: {
     <div className="banner agent-notice" role="status">
       <AgentMark bare />
       <span>
-        An agent opened “<bdi>{shell.name}</bdi>” in <bdi>{checkoutLabel(shell)}</bdi> · {accessLabel(shell.access)}{more > 0 && ` · ${more} more`}
+        An agent opened <GivenName>{shell.name}</GivenName> in <bdi>{checkoutLabel(shell)}</bdi> · {accessLabel(shell.access)}{more > 0 && ` · ${more} more`}
       </span>
       <button type="button" className="button button-outline" onMouseDown={keepFocus} onClick={onShow}>Show</button>
       <button type="button" className="icon-button" aria-label="Dismiss" title="Dismiss" onMouseDown={keepFocus}

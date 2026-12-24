@@ -31,11 +31,11 @@ test.each<[AccessLevel, string]>([['private', 'Private'], ['read', 'Agents can r
   expect(checked).toEqual([item(label)]);
 });
 
-// Invariant: an unconfirmed level is never shown, and a second choice cannot race the first.
-test('while a change is under way the old level stays, the switch is busy and takes no other choice', async () => {
+// Invariant: the switch shows the level it is given, never the one asked for, and a second choice cannot race the first.
+test('while a change is under way the switch shows the given level, is busy and takes no other choice', async () => {
   let settle!: () => void;
   const onChange = vi.fn(() => new Promise<void>((r) => { settle = r; }));
-  render(<Pane onChange={onChange} />);
+  const { rerender } = render(<Pane onChange={onChange} />);
   fireEvent.click(button());
   fireEvent.click(item('Agents can read'));
   expect(onChange.mock.calls).toEqual([['read']]);
@@ -43,6 +43,9 @@ test('while a change is under way the old level stays, the switch is busy and ta
   expect(button().getAttribute('aria-busy')).toBe('true');
   fireEvent.click(button());
   expect(screen.queryByRole('menu')).toBeNull();
+  rerender(<Pane level="read" onChange={onChange} />);
+  expect(button().getAttribute('aria-label')).toBe('Agent access: Agents can read');
+  expect(button().getAttribute('aria-busy')).toBe('true');
   await act(async () => { settle(); });
   expect(button().getAttribute('aria-busy')).toBe('false');
   fireEvent.click(button());

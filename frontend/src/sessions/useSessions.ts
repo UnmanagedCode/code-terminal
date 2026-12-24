@@ -15,14 +15,17 @@ export function useSessions(enabled: boolean) {
   const killed = useRef(new Set<string>());
   const asked = useRef(0);
   const accepted = useRef(0);
-  // Settles when the listing did; a failed one leaves the list as it is. A listing
+  // Resolves once the listing settled, with whether the list is now at least as new as this
+  // call; a failed listing leaves the list as it is. A listing
   // older than the newest accepted one is ignored: a slow one brings nothing back.
-  const refresh = useCallback(async (signal?: AbortSignal): Promise<void> => {
+  const refresh = useCallback(async (signal?: AbortSignal): Promise<boolean> => {
     const seq = ++asked.current;
     const list = await api.listSessions(signal).catch(() => null);
-    if (!list || seq < accepted.current) return;
+    if (!list) return false;
+    if (seq < accepted.current) return true;
     accepted.current = seq;
     setSessions(list.filter((s) => !killed.current.has(s.id)));
+    return true;
   }, []);
 
   useEffect(() => {
@@ -48,13 +51,12 @@ export function useSessions(enabled: boolean) {
     }).finally(() => void refresh());
   }, [markKilled, refresh]);
 
-  // Changes what agents may do with a shell; resolves with the confirmed level once the
-  // list shows it. Rejects, and changes nothing here, when the backend did not confirm.
-  const setAccess = useCallback(async (id: string, level: AccessLevel): Promise<AccessLevel> => {
+  // Changes what agents may do with a shell; resolves once the backend confirmed it and the
+  // list was fetched again, with whether that worked. Rejects, and changes nothing here, when the backend did not confirm.
+  const setAccess = useCallback(async (id: string, level: AccessLevel): Promise<boolean> => {
     const signal = AbortSignal.timeout(ACCESS_TIMEOUT_MS);
-    const confirmed = await api.putAccess(id, level, signal);
-    await refresh(signal);
-    return confirmed;
+    await api.putAccess(id, level, signal);
+    return refresh(signal);
   }, [refresh]);
 
   const isKilled = useCallback((id: string) => killed.current.has(id), []);

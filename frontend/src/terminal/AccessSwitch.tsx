@@ -15,7 +15,7 @@ export const accessLabel = (level: AccessLevel): string => LEVELS[level].label;
 export const HELD_TEXT = { why: "Agents can't type yet", remedy: 'press Enter or Ctrl+C' };
 
 type Props = {
-  // The last confirmed level: it stays until the backend has confirmed another.
+  // The last level the backend confirmed, also while a change is under way.
   level: AccessLevel;
   // The user's unfinished line keeps agents from typing.
   held: boolean;

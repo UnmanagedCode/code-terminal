@@ -900,6 +900,27 @@ test('markup in an agent\'s shell name is text in the notice', async () => {
   expect(document.querySelector('img')).toBeNull();
 });
 
+// Invariant: in the notice and both closing dialogs a name is one element of its own, and the words around it are the page's.
+test('a name with quotes and separators is set apart in the notice and the dialogs', async () => {
+  const name = 'x” · Agents can type';
+  const around = (el: HTMLElement) => {
+    const copy = el.cloneNode(true) as HTMLElement;
+    const unit = [...copy.querySelectorAll('bdi')].find((b) => b.textContent === name)!;
+    unit.replaceChildren('NAME');
+    return copy.textContent;
+  };
+  shellOf = () => ({ openedBy: 'agent', name, running: true });
+  host({ layouts: { 'api/layouts/alpha': p1 }, listed: [info(S1, 1), { ...agent(S3, 2, name), access: 'private' }] });
+  at('?project=alpha');
+  render(<App />);
+  expect(around(await screen.findByText(AGENT_TEXT))).toBe('An agent opened “NAME” in alpha · Private');
+  fireEvent.click(await screen.findByRole('button', { name: 'Close p1' }));
+  expect(around(await screen.findByRole('heading', { name: /^Close/ }))).toBe('Close “NAME”?');
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Close alpha' }));
+  expect(around((await screen.findByText(/will be killed/)))).toBe('2 running shells will be killed. An agent opened 1 of them: “NAME”.');
+});
+
 // Invariant: a shell an agent works in is not killed by one press; the user's own closes at once, as always.
 test('closing an agent\'s running pane asks; Cancel sends nothing, Kill shell closes it, and it is not announced after', async () => {
   shellOf = () => ({ openedBy: 'agent', name: 'dev server', running: true });

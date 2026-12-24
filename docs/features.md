@@ -85,9 +85,9 @@ cc agents can open shells and work in them with you, and can use your own shells
 - Each pane's header has a button for what agents may do with that shell: **Private**, **Agents can read**, **Agents can type**. Its menu explains each level.
 - Your own shells start Private, a shell an agent opened starts at Agents can type. **Restart** gives the pane a shell of your own, so Private.
 - **Taking over:** choose Private (or Agents can read) and agents can no longer type, from their next call on; a wait in progress ends at Private.
-- The switch shows only what the backend confirmed. While a change is under way it keeps the old level and takes no other choice. A change that fails keeps the level and shows the reason in an alert.
-- A pane that is detached or reconnecting shows the level from the shell list, and can still change it. A shell that is gone has no switch.
-- After a press, focus goes back to the terminal, so typing goes on; after the keyboard, to the switch.
+- The switch shows only levels the backend has confirmed, and takes no second choice while a change is under way. A change that fails keeps the level and shows the reason in an alert.
+- A pane that is detached or reconnecting shows the level from the shell list, and can still change it; an alert says so when the change worked but the list could not be loaded. A shell that is gone has no switch.
+- After a press, focus goes back to the terminal, so typing goes on; after the keyboard, to the switch. An open menu or dialog keeps focus when the shell's connection or state changes.
 
 ### Shells agents opened
 
@@ -190,5 +190,5 @@ cc agents can open shells and work in them with you, and can use your own shells
 ## Security decisions
 
 - Not loaded: xterm's clipboard addon (OSC 52 cannot write the clipboard), image addon, WebGL addon, ligatures addon; xterm's `windowOptions` stay off.
-- Titles, agents' shell names, cc reasons and errors render as text, never markup. Names and titles sit in `<bdi>`, and attributes get them without direction-changing characters (`frontend/src/untrusted.ts`).
+- Titles, agents' shell names, cc reasons and errors render as text, never markup. Names and titles sit in `<bdi>`; inside a sentence of the page (notice, alert, dialog) they are set apart by weight and background (`frontend/src/GivenName.tsx`), so quotes or separators in them cannot pass for the page's; attributes get them without direction-changing characters (`frontend/src/untrusted.ts`).
 - The request guard and CSP: [protocol](protocol.md#request-guard).

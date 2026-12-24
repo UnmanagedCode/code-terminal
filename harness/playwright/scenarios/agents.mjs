@@ -3,7 +3,7 @@
 // width, links to a shell through cc's own page, and the closing dialogs. In light and dark.
 import assert from 'node:assert/strict';
 import { createWorktree } from '../../scratch-cc.mjs';
-import { accessSwitch, assertVariant, choose, contrast, headerFacts, mark, notice, paneOf, setTheme, startAgent } from '../agents.mjs';
+import { accessSwitch, assertSetApart, assertVariant, choose, contrast, headerFacts, mark, notice, paneOf, setTheme, startAgent } from '../agents.mjs';
 import { activeTab, newShell, openProject, paneSize, panes, typeLine, until, waitRunning, waitText } from '../lib.mjs';
 
 const POLL_MS = 3000;
@@ -11,7 +11,7 @@ const tabNames = (page) => page.getByRole('tab').allInnerTexts();
 const hint = (pane) => pane.locator('.pane-hint');
 const pause = (page, ms) => page.waitForTimeout(ms);
 
-export async function run({ page, scratch, shot, issues }) {
+export async function run({ page, context, scratch, shot, issues }) {
   await scratch.api('POST', '/api/projects', { name: 'agents-demo', noProjectConventions: true });
   const wt = await createWorktree(scratch, 'agents-demo', 'feat');
   const featLabel = `agents-demo/${wt.name}`;
@@ -68,6 +68,44 @@ export async function run({ page, scratch, shot, issues }) {
   await choose(page, mine, 'Private');
   assert.equal((await waiting).code, 'SHELL_PRIVATE');
 
+  // The answer to a change comes after another client's newer level: the newer one stays.
+  const level = () => accessSwitch(mine).getAttribute('aria-label');
+  let release;
+  const released = new Promise((r) => { release = r; });
+  await page.route('**/api/sessions/*/access', async (route) => {
+    const response = await route.fetch();
+    await released;
+    await route.fulfill({ response });
+  });
+  await accessSwitch(mine).click();
+  await page.getByRole('menuitemradio', { name: 'Agents can read' }).click();
+  await until(async () => (await level()) === 'Agent access: Agents can read', 'the level from the socket, before the answer');
+  assert.equal(await accessSwitch(mine).getAttribute('aria-busy'), 'true');
+  const other = await context.request.put(new URL(`api/sessions/${shell}/access`, page.url()).href, { data: { access: 'type' }, headers: { origin: new URL(page.url()).origin } });
+  assert.equal(other.status(), 200);
+  await until(async () => (await level()) === 'Agent access: Agents can type', 'the other client\'s level');
+  release();
+  await until(async () => (await accessSwitch(mine).getAttribute('aria-busy')) === 'false', 'the answer');
+  assert.equal(await level(), 'Agent access: Agents can type', 'the late answer replaced a newer level');
+  await page.unroute('**/api/sessions/*/access');
+
+  // Another window takes the shell while the menu is open: the menu keeps the keys, and the shell gets none.
+  await mine.locator('.pane-terminal').click();
+  await accessSwitch(mine).click();
+  await menu.waitFor();
+  const second = await context.newPage();
+  await second.goto(page.url());
+  await waitRunning(paneOf(second, shell));
+  await mine.getByRole('button', { name: 'Reattach here' }).waitFor();
+  const inMenu = () => page.evaluate(() => !!document.activeElement.closest('[role="menu"]'));
+  assert.equal(await inMenu(), true, 'detaching took focus from the menu');
+  await second.close();
+  await page.keyboard.press('Escape');
+  assert.equal(await page.evaluate(() => !!document.activeElement.closest('.pane-terminal')), true, 'after the menu, focus goes to the terminal');
+  await mine.getByRole('button', { name: 'Reattach here' }).click();
+  await waitRunning(mine);
+  await choose(page, mine, 'Private');
+
   // A change the backend does not confirm: the level stays and the alert says so.
   await page.route('**/api/sessions/*/access', (route) => route.fulfill({ status: 502, contentType: 'application/json', body: JSON.stringify({ code: 'HOST_UNREACHABLE', error: 'the backend is down' }) }));
   await accessSwitch(mine).click();
@@ -75,6 +113,7 @@ export async function run({ page, scratch, shot, issues }) {
   await page.getByRole('alert').waitFor();
   assert.match(await page.getByRole('alert').innerText(), /Agent access not changed for .*: still “Private”\. the backend is down/s);
   assert.equal(await accessSwitch(mine).getAttribute('aria-label'), 'Agent access: Private');
+  await assertSetApart(page.getByRole('alert'), await mine.locator('.pane-title').innerText());
   await both('3-failed-change');
   await page.unroute('**/api/sessions/*/access');
   const failed = issues.errors.findIndex((e) => /Failed to load resource.*502/.test(e));
@@ -82,10 +121,12 @@ export async function run({ page, scratch, shot, issues }) {
   issues.errors.splice(failed, 1);
   await page.getByRole('alert').getByRole('button', { name: 'Dismiss' }).click();
 
-  // Notice for a checkout without a tab: told, nothing changed. A name with markup is text.
-  const markup = await featAgent.open('<b>dev</b> server');
+  // Notice for a checkout without a tab: told, nothing changed. A name with markup is text, and one with quotes stays one unit.
+  const NAME = '<b>dev</b>” · Private';
+  const markup = await featAgent.open(NAME);
   await notice(page).waitFor();
-  assert.ok((await notice(page).innerText()).includes(`An agent opened “<b>dev</b> server” in ${featLabel} · Agents can type`));
+  assert.ok((await notice(page).innerText()).includes(`An agent opened “${NAME}” in ${featLabel} · Agents can type`));
+  await assertSetApart(notice(page), NAME);
   assert.equal(await page.locator('.agent-notice b').count(), 0);
   assert.deepEqual(await tabNames(page), ['agents-demo']);
   assert.equal(await panes(page).count(), 1);
@@ -147,12 +188,14 @@ export async function run({ page, scratch, shot, issues }) {
   await mine.getByRole('button', { name: 'Close shell' }).click();
   await until(async () => (await panes(page).count()) === 1, 'the user\'s pane to close at once');
   assert.equal(await page.getByRole('dialog').count(), 0);
-  const WIDTHS = [70, 44.5, 43, 30.5, 29, 21.5, 20.5, 15.5, 14, 9.5, 8];
+  const WIDTHS = [70, 44.5, 43, 30.5, 29, 21.5, 20.5, 15.5, 14];
+  // Pixel by pixel around the width under which the split buttons go.
+  for (let px = 160; px >= 128; px--) WIDTHS.push(px / 16);
   const frame = await page.evaluate(() => innerWidth - document.querySelector('.pane-header').clientWidth);
   const atWidths = async (held) => {
     for (const rem of WIDTHS) {
       await page.setViewportSize({ width: Math.round(rem * 16) + frame, height: 500 });
-      await until(async () => Math.abs((await headerFacts(theirs)).rem - rem) < 0.2, `a header of ${rem}rem`);
+      await until(async () => Math.abs((await headerFacts(theirs)).rem - Math.round(rem * 16) / 16) < 0.01, `a header of ${rem}rem`);
       assertVariant(await headerFacts(theirs), held ? 'held' : 'free', { agent: true, held });
       if (held && [70, 21.5, 14].includes(rem)) await both(`9-width-${rem}rem`);
     }
@@ -192,11 +235,13 @@ export async function run({ page, scratch, shot, issues }) {
   // Closing: the agent's running pane asks, and so does the tab, naming the shell.
   await theirs.getByRole('button', { name: 'Close shell' }).click();
   await page.getByRole('dialog').getByText('Close “dev server”?').waitFor();
+  await assertSetApart(page.getByRole('dialog'), 'dev server');
   await both('11-close-pane');
   await page.getByRole('button', { name: 'Cancel' }).click();
   await waitRunning(theirs);
   await page.getByRole('button', { name: 'Close agents-demo', exact: true }).click();
   await page.getByRole('dialog').getByText('2 running shells will be killed. An agent opened 1 of them: “dev server”.').waitFor();
+  await assertSetApart(page.getByRole('dialog'), 'dev server');
   await both('12-close-tab');
   await page.getByRole('button', { name: 'Cancel' }).click();
 
