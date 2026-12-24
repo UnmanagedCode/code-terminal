@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { FIRST_PROMPT_MS, NOT_STARTED_MS, SPLIT_GRACE_MS } from '../lib/commandTracker.js';
 import { Session } from '../lib/session.js';
 import { waitForShell } from '../lib/shellWait.js';
 import { createTools } from '../lib/tools.js';
@@ -29,10 +30,10 @@ function fakeClock() {
   };
 }
 
-function setup() {
+function setup({ reportsCommands = false } = {}) {
   const upstream = new StubSocket();
   const clock = fakeClock();
-  const session = new Session({ id: 'id-1', project: 'alpha', worktree: null, upstream, cols: 40, rows: 10, log: quietLog, openedBy: 'agent', now: clock.now });
+  const session = new Session({ id: 'id-1', project: 'alpha', worktree: null, upstream, cols: 40, rows: 10, log: quietLog, openedBy: 'agent', reportsCommands, now: clock.now });
   let listeners = 0;
   const onChange = session.onChange.bind(session);
   session.onChange = (fn) => { const off = onChange(fn); listeners++; return () => { listeners--; off(); }; };
@@ -56,7 +57,7 @@ test('text: the earliest of the wanted texts ends the wait, with its line and po
   const r = await w.done;
   assert.deepEqual(r, {
     reason: 'text', match: { text: 'READY', line: 'server READY on 80', position: 11, beforeCall: false },
-    output: 'server READY on 80\nlater', position: 28, missed: false,
+    commands: [], untracked: null, output: 'server READY on 80\nlater', position: 28, missed: false,
   });
   assert.deepEqual([clock.pending(), listeners()], [0, 0]);
 });
@@ -152,6 +153,127 @@ test('an abort ends the wait and leaves no listener and no timer', async () => {
   assert.deepEqual([clock.pending(), listeners()], [0, 0]);
   await assert.rejects(wait({ signal: hangup.signal }).done, /gone/);
   assert.deepEqual([clock.pending(), listeners()], [0, 0]);
+});
+
+const MARK = (body) => `\x1b]7717;42;${body}\x07`;
+const PROMPT = (status = 0, more = 0) => `${MARK(`P;${status};${more}`)}$ `;
+
+// A shell at its first prompt that an agent typed `text` into, and a wait for its commands.
+function typedInto(text, o) {
+  const s = setup({ reportsCommands: true });
+  s.print(PROMPT());
+  const since = s.session.type(Buffer.from(text));
+  const waitFor = (more) => s.wait({ typed: s.session.commands.recordAt(since), since, timeoutMs: 60_000, ...more });
+  return { ...s, since, waitFor, w: waitFor(o) };
+}
+const ended = (r) => [r.reason, r.untracked, r.commands];
+
+test('command: the finished command ends the wait with its exit code and output, also when it finished before the call', async () => {
+  const { w, print, waitFor, clock, listeners } = typedInto('make\r');
+  print(`make\r\n${MARK('C')}built\r\n`);
+  await Promise.resolve();
+  assert.equal(w.settled, false);
+  print(PROMPT(2));
+  const r = await w.done;
+  assert.deepEqual(ended(r), ['command', null, [{ exitCode: 2, output: 'built\n' }]]);
+  assert.deepEqual([r.match, r.output], [null, 'make\nbuilt\n$ ']);
+  assert.deepEqual(ended(await waitFor().done), ended(r));
+  assert.deepEqual([clock.pending(), listeners()], [0, 0]);
+});
+
+test('text wins over command, command over exit, exit over untracked, untracked over quiet', async () => {
+  const a = typedInto('exit\r');
+  a.print(`${MARK('C')}bye${PROMPT(1)}`);
+  a.upstream.close(1006);
+  assert.equal((await a.waitFor({ texts: ['bye'] }).done).reason, 'text');
+  assert.equal((await a.waitFor({ texts: ['nope'], quietMs: 0 }).done).reason, 'command');
+
+  const b = typedInto('x\r', { quietMs: 60_000 });
+  b.print(MARK('C'));
+  const later = b.session.type(Buffer.from('y\r'));
+  const again = { typed: b.session.commands.recordAt(later), quietMs: 0 };
+  assert.deepEqual(ended(await b.waitFor(again).done), ['untracked', 'program-running', []]);
+  b.upstream.close(1006);
+  assert.deepEqual(ended(await b.waitFor(again).done), ['exit', null, []]);
+});
+
+test('untracked ends the wait at once, also with a text to wait for, and when it becomes so during the wait', async () => {
+  const none = setup();
+  none.session.type(Buffer.from('x\r'));
+  const r = await none.wait({ typed: none.session.commands.recordAt(0), texts: ['READY'], quietMs: 500 }).done;
+  assert.deepEqual([ended(r), none.clock.now()], [['untracked', 'unsupported', []], 0]);
+
+  const s = typedInto('a\rb\r', { texts: ['READY'] });
+  const page = new StubSocket();
+  s.session.attach(page, {});
+  s.print(`${MARK('C')}mine\r\n`);
+  page.emit('message', Buffer.from('x\r'), true);
+  await Promise.resolve();
+  assert.equal(s.w.settled, false, 'the running command is still the agent\'s');
+  s.print(PROMPT(0, 1));
+  assert.deepEqual(ended(await s.w.done), ['untracked', 'user-typed', [{ exitCode: 0, output: 'mine\n' }]]);
+
+  const t = typedInto('a\r');
+  t.session.attach(page, {});
+  page.emit('message', Buffer.from('x'), true);
+  assert.deepEqual(ended(await t.w.done), ['untracked', 'user-typed', []], 'without any output');
+});
+
+test('time ends a command wait: the grace period, a line that never starts, a shell that never prompts', async () => {
+  const until = async ({ w, clock }, ms) => {
+    clock.advance(ms - 1);
+    await Promise.resolve();
+    assert.equal(w.settled, false);
+    clock.advance(1);
+    return ended(await w.done);
+  };
+  const split = typedInto('cat <<X\ra\rX\r');
+  split.clock.advance(1000);
+  split.print(`${MARK('C')}a\r\n${PROMPT()}`);
+  assert.deepEqual(await until(split, SPLIT_GRACE_MS), ['command', null, [{ exitCode: 0, output: 'a\n' }]]);
+
+  assert.deepEqual(await until(typedInto('echo "\r'), NOT_STARTED_MS), ['untracked', 'not-started', []]);
+
+  const starting = setup({ reportsCommands: true });
+  starting.session.type(Buffer.from('x\r'));
+  const w = starting.wait({ typed: starting.session.commands.recordAt(0), timeoutMs: 60_000 });
+  assert.deepEqual(await until({ w, clock: starting.clock }, FIRST_PROMPT_MS), ['untracked', 'unsupported', []]);
+});
+
+// Invariant: the screen is judged only once the mirror has caught up with the marks.
+test('a full-screen program ends a command wait; one that just ended does not', async () => {
+  const s = typedInto('git log\r');
+  s.print(`${MARK('C')}\x1b[?1049h`);
+  assert.deepEqual(ended(await s.w.done), ['untracked', 'full-screen', []]);
+  s.print(`\x1b[?1049l${PROMPT()}`);
+  assert.deepEqual(ended(await s.waitFor().done), ['command', null, [{ exitCode: 0, output: '' }]], 'a later wait gets the result');
+
+  const two = typedInto('less x\rmake\r');
+  two.print(`${MARK('C')}\x1b[?1049h`);
+  assert.deepEqual((await two.w.done).untracked, 'full-screen');
+  await two.session.flush();
+  two.print(`\x1b[?1049l${PROMPT(0, 1)}${MARK('C')}`);
+  const next = two.waitFor();
+  await two.session.flush();
+  await Promise.resolve();
+  assert.equal(next.settled, false);
+  two.print(PROMPT(3));
+  assert.deepEqual((await next.done).commands.map((c) => c.exitCode), [0, 3]);
+});
+
+test('an abort or a lowered access ends a command wait, with no listener and no timer left', async () => {
+  const hangup = new AbortController();
+  const a = typedInto('x\r', { signal: hangup.signal });
+  assert.deepEqual([a.clock.pending(), a.listeners()], [1, 1]);
+  a.print(MARK('C'));
+  assert.deepEqual([a.clock.pending(), a.listeners()], [1, 1]);
+  hangup.abort(new Error('gone'));
+  await assert.rejects(a.w.done, /gone/);
+  assert.deepEqual([a.clock.pending(), a.listeners()], [0, 0]);
+  const b = typedInto('x\r');
+  b.session.setAccess('private');
+  await assert.rejects(b.w.done, /made private/);
+  assert.deepEqual([b.clock.pending(), b.listeners()], [0, 0]);
 });
 
 // `wait_shell` on the fake clock. `lookup` runs while cc is asked about the caller.

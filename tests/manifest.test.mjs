@@ -30,6 +30,24 @@ test('the longest wait plus the caller lookup fits in cc\'s deadline for a call'
   assert.ok(WAIT_MAX_MS + LOOKUP_TIMEOUT_MS < manifest.mcp.timeoutMs);
 });
 
+// Invariant: every reason the tracker can give passes the schema and has a sentence of its own.
+test('each way a command wait ends passes the outputSchema and has a text view', () => {
+  const { untracked: { enum: reasons } } = tool('wait_shell').outputSchema.properties;
+  const base = {
+    shell: 's', link: 'l', state: { kind: 'running', code: null, signal: null, error: null }, match: null, alreadyOnScreen: false,
+    output: 'out', position: 3, missed: false, commands: [{ exitCode: 0, output: 'a' }, { exitCode: null, output: '' }],
+  };
+  for (const why of ['unsupported', 'program-running', 'user-typed', 'other-input', 'not-started', 'full-screen']) assert.ok(reasons.includes(why), why);
+  const seen = new Set();
+  for (const untracked of reasons) {
+    const r = { ...base, reason: untracked ? 'untracked' : 'command', untracked };
+    assert.deepEqual(schemaErrors(tool('wait_shell').outputSchema, r), [], untracked);
+    const [first] = VIEWS.wait_shell(r).split('\n');
+    assert.ok(first && !first.includes('undefined') && !seen.has(first), first);
+    seen.add(first);
+  }
+});
+
 test('every kind of result of every tool passes its outputSchema, and has a text view', async () => {
   const h = await toolHarness();
   // Runs one call in both formats; `again` is false for a call that changes something, whose text view has its own test.
@@ -65,6 +83,8 @@ test('every kind of result of every tool passes its outputSchema, and has a text
       assert.equal(r.reason, 'exit');
       if (why === 'failure') assert.deepEqual(r.state, { kind: 'failed', code: null, signal: null, error: 'ETRANSPORT: provider died' });
     }
+    const typed = (await h.use('main', 'type_shell', { shell, text: 'x\n' })).position;
+    assert.equal((await check('unsupported', 'wait_shell', { shell, since: typed, command: true })).untracked, 'unsupported');
     await check('ended shells', 'list_shells', {});
     await check('close', 'close_shell', { shell }, false);
   } finally { await h.close(); }
