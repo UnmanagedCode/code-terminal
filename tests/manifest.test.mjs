@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { LOOKUP_TIMEOUT_MS } from '../lib/ccClient.js';
 import { WAIT_MAX_MS, createTools } from '../lib/tools.js';
+import { QUIET_RUNNING_MS, QUIET_SETTLED_MS, STEP_QUIET_MS } from '../lib/shellType.js';
 import { VIEWS } from '../lib/toolViews.js';
 import { callTool, toolHarness, until } from './helpers.mjs';
 import { schemaErrors } from './schemaCheck.mjs';
@@ -41,6 +42,14 @@ test('the manifest declares exactly the tools the backend runs, each with a text
 
 test('the longest wait plus the caller lookup fits in cc\'s deadline for a call', () => {
   assert.ok(WAIT_MAX_MS + LOOKUP_TIMEOUT_MS < manifest.mcp.timeoutMs);
+});
+
+// Invariant: agents choose quietMs by the waits they are told of, so those are the ones used.
+test('the waits type_shell\'s descriptions name are the ones the code uses', () => {
+  const { quietMs, steps } = tool('type_shell').inputSchema.properties;
+  const named = (text, pattern) => pattern.exec(text)?.slice(1).map(Number);
+  assert.deepEqual(named(steps.description, /typed after (\d+) ms of silence/), [STEP_QUIET_MS]);
+  assert.deepEqual(named(quietMs.description, /Omitted: (\d+), or (\d+) while a command runs/), [QUIET_SETTLED_MS, QUIET_RUNNING_MS]);
 });
 
 // Invariant: every reason the tracker can give passes the schema and has a sentence of its own.

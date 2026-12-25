@@ -537,6 +537,28 @@ test('the text view names the since of the JSON after every end but a finished c
   }
 });
 
+// Invariant: a command wait answers for the input at `since` and for no other, whatever was typed before or after it.
+test('once commands were typed, each since gives its own command, and every other position is refused', async () => {
+  const s = await ready();
+  const results = new Map();
+  for (const [line, exitCode] of [['first', 3], ['second', 4]]) {
+    const w = await s.type({ text: `${line}\n` });
+    s.print(`${line}\r\n${MARK('C')}out of ${line}\r\n${PROMPT(exitCode)}`);
+    await s.turns();
+    results.set(w.result.since, [{ exitCode, output: `out of ${line}\n` }]);
+    await s.pass(10_000);
+  }
+  const noEnter = await s.type({ text: 'abc' });
+  s.print('abc');
+  await s.pass(QUIET_SETTLED_MS);
+  assert.equal(results.size, 2);
+  assert.ok(!results.has(noEnter.result.since) && noEnter.result.since < s.session.output.end);
+  for (let since = 0; since <= s.session.output.end; since++) {
+    const got = await waitFor(s, since).then((r) => [r.reason, r.commands], (e) => e.code);
+    assert.deepEqual(got, results.has(since) ? ['command', results.get(since)] : 'INVALID_ARGUMENT', `since ${since}`);
+  }
+});
+
 // Invariant: input a silent program reads, at the position its command was typed at, does not hide that command.
 test('since reaches a command that was answered at its own position, before and after it finishes', async () => {
   for (const finishedFirst of [true, false]) {
