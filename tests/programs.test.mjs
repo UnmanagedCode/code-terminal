@@ -108,13 +108,6 @@ for (const name of Object.keys(SHELLS)) {
       });
     }
 
-    it('a command typed at an empty prompt right after clear is running and gives output', async (s) => {
-      await s.use('type_shell', { text: "PS1=''; clear\n" });
-      const r = await s.use('type_shell', { text: 'read -r x\n' });
-      assert.deepEqual([r.reason, r.running, r.view], ['quiet', true, 'output']);
-      s.agent('\r');
-    }, needs('clear'));
-
     it('more finds a pattern when / and the pattern are two steps', async (s) => {
       fs.writeFileSync(path.join(s.home, 'log'), Array.from({ length: 300 }, (_, i) => `line ${i}${i === 200 ? ' NEEDLE' : ''}\n`).join(''));
       const r = await s.use('type_shell', { steps: [{ text: 'more log\n' }, { text: '/' }, { text: 'NEEDLE\n' }] });
@@ -129,7 +122,7 @@ for (const name of Object.keys(SHELLS)) {
         { text: 'vim notes.md\n', quietMs: 500 }, { text: 'GA!', keys: ['Escape'] }, { text: 'OAbove', keys: ['Escape'] }, { text: ':wq\n' },
       ] });
       assert.equal(fs.readFileSync(file, 'utf8'), 'first\nAbove\nlast!\n', r.text);
-      assert.deepEqual([r.view, r.fullScreen, r.commands.map((c) => c.exitCode)], ['screen', false, [0]]);
+      assert.deepEqual([r.view, r.fullScreen, r.commands.map((c) => c.exitCode)], ['output', false, [0]]);
     }, needs('vim'));
 
     // Invariant: a command typed right after an agent quit a program gives its own exit code, whatever keys quit it, and so do the ones after it.
@@ -154,11 +147,12 @@ for (const name of Object.keys(SHELLS)) {
       }, { ...needs(bin), still: true });
     }
 
-    it('top, which never goes full-screen, gives its screen', async (s) => {
+    it('top, which never goes full-screen, gives output while it runs, and read_shell its screen', async (s) => {
       const r = await s.use('type_shell', { text: 'top\n' });
-      assert.deepEqual([r.view, r.fullScreen, r.running], ['screen', false, true]);
-      assert.match(r.text, /^top - /m);
-      assert.match(r.text, /PID/);
+      assert.deepEqual([r.view, r.fullScreen, r.running], ['output', false, true]);
+      const { text } = await s.use('read_shell', {});
+      assert.match(text, /^top - /m);
+      assert.match(text, /PID/);
       await s.use('type_shell', { text: 'q' });
     }, needs('top'));
   });

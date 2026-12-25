@@ -70,7 +70,7 @@ After the last step the call ends with the first of these:
 |---|---|
 | `command` | the last step pressed Enter at the shell's prompt, and its input has [finished](#command-completion) |
 | `exit` | the shell is not running |
-| `quiet` | nothing was printed for the step's `quietMs`. Omitted: `QUIET_RUNNING_MS` while the last step's command runs and has drawn no screen, else `QUIET_SETTLED_MS` |
+| `quiet` | nothing was printed for the step's `quietMs`. Omitted: `QUIET_RUNNING_MS` while the last step's command runs and is not full-screen, else `QUIET_SETTLED_MS`. A program that redraws more often than that never falls silent |
 | `timeout` | `timeoutMs` passed since the call began |
 
 **Before each later step**, checked in this order, the sequence stops for good when:
@@ -108,7 +108,7 @@ After the last step the call ends with the first of these:
 | `cursor` | `{row, col}`, from 1; row 1 is the top of the screen. It can stand to the right of its line's end | `null` |
 | `rows`, `scrollback` | the screen's height; how many lines of `text` are above the screen | `null` |
 
-- **`type_shell` and `wait_shell`** give the screen when a full-screen program shows, or when the cursor was put at a row and column (CSI `H` or `f`) since the first step was sent, or since `since`. A move at the very position of an input counts only when it came after the input. That covers `top`, which never goes full-screen, and a vim that has just quit. Otherwise they give the output.
+- **`type_shell` and `wait_shell`** give the screen while a full-screen program shows, that is, while the terminal is on its alternate screen. Otherwise they give the output, also right after such a program has quit. `top` never goes full-screen: its output is fragments, and `read_shell` gives its screen.
 - **`read_shell`** gives the output with `since`, else the screen.
 
 **Text view** (`lib/toolViews.js`):

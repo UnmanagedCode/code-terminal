@@ -28,7 +28,7 @@ cc is only the byte pipe: the backend owns sessions, scrollback and reattach. A 
 | `shellLaunch.js` + `shell/` | integration install per System; `buildSpec` |
 | `session.js` | one terminal: upstream socket, headless mirror, output log, access level, one client, agent input, state, change events, backpressure |
 | `wholeOutput.js` | cuts the output into whole characters and whole escape sequences before it reaches the mirror and the page |
-| `outputLog.js` | the output as plain text with absolute positions, bounded; reports OSC strings with their position, and where and how often the cursor was put at a place on the screen |
+| `outputLog.js` | the output as plain text with absolute positions, bounded; reports OSC strings with their position |
 | `userLine.js` | whether the user has an unfinished line; whether input held a key press and a submitted line |
 | `commandTracker.js` | which finished commands belong to an agent's input, from the shell's marks and what was typed; no I/O, injected clock |
 | `terminalColors.js` | answers colour queries for the mirror |

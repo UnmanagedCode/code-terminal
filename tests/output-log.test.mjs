@@ -77,32 +77,6 @@ test('lastBreak stays right however far before the kept text the line broke', ()
   }
 });
 
-// Invariant: only a move to a row and column counts, at the position where it starts, before a line break it causes.
-test('lastJump is where the output stood at the last absolute cursor move, for any chunk split', () => {
-  const raw = Buffer.from('a\x1b[Hbc\r\n\x1b[5;1fdé\x1b[2;3Hf\x1b[Kg');
-  const at = 'a\nbc\ndé'.length;
-  assert.deepEqual([logOf(raw).lastJump, logOf(raw).jumps, logOf(raw).read(at).text], [at, 3, '\nfg']);
-  for (let i = 1; i < raw.length; i++) assert.equal(logOf(raw.subarray(0, i), raw.subarray(i)).lastJump, at, `split at ${i}`);
-  assert.equal(logOf(...[...raw].map((b) => Buffer.from([b]))).lastJump, at, 'byte by byte');
-  assert.equal(logOf('\x1b[H').lastJump, 0);
-  for (const other of ['abc\r\n', 'a\rb', 'a\x1b[Ab\x1b[2Bc\x1b[3Dd\x1b[4Ce', 'a\x1b[5Gb\x1b[3dc', 'a\x1b[?1049h\x1b[2J', '\x1b]0;[H\x07', '\x1b[>1H', 'a\x1b8b']) {
-    assert.deepEqual([logOf(other).lastJump, logOf(other).jumps], [-1, 0], JSON.stringify(other));
-  }
-});
-
-// Invariant: of a move and an input at one position, the log knows which came first.
-test('a move at the position of an input counts from there only when it came after the input', () => {
-  const log = logOf('a\r\n\x1b[H');
-  assert.equal(log.lastJump, log.end);
-  log.inputSent();
-  assert.ok(log.lastJump < log.end);
-  log.append(Buffer.from('\x1b[H'));
-  assert.equal(log.lastJump, log.end);
-  const start = logOf('\x1b[H');
-  start.inputSent();
-  assert.equal(start.lastJump, -1);
-});
-
 test('lineAround returns the whole line, however long, and only that line', () => {
   const long = 'w'.repeat(3000);
   const log = logOf(`before\r\n${long}HIT${long}\r\nafter`);
