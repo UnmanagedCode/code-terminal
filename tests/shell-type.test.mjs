@@ -194,7 +194,7 @@ test('whatever comes between the steps stops the rest at once, and the result sa
 test('what the terminal sends by itself is not a key press and stops nothing', async () => {
   const s = await ready();
   const w = await s.type({ steps: [step('one'), step('two')] });
-  for (const report of ['\x1b[I', '\x1b[<0;10;5M', '\x1b[24;80R']) s.user(report);
+  for (const report of ['\x1b[I', '\x1b[<0;10;5M']) s.user(report);
   await s.pass(STEP_QUIET_MS);
   await s.pass(QUIET_SETTLED_MS);
   assert.deepEqual(typedOf(w.result), [2, 0, 'quiet']);

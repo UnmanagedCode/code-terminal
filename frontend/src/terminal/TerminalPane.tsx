@@ -126,9 +126,8 @@ export function TerminalPane({ checkout, pane, listed, listedAt, focused, onFocu
       setSize({ cols: t.cols, rows: t.rows });
       return { cols: t.cols, rows: t.rows };
     };
-    const isReply = silenceQueryReplies(t);
+    silenceQueryReplies(t);
     t.onData((d) => {
-      if (isReply(d)) return;
       // A pending bare-Backspace DEL goes out first, so it lands before these bytes.
       touchInput.current?.flush();
       if (touchInput.current?.sendingBare) {

@@ -227,7 +227,7 @@ A shell's output is also kept as plain text (`lib/outputLog.js`), addressed by *
 | Backspace, Ctrl+U | one shorter, or empty; no change when the length is unknown |
 | Ctrl+D, Z, `\`, L, S, Q, G | no change |
 | a paste (its newlines do not submit), arrows and other escape sequences, Tab, non-ASCII, any other control key, the whole key after Ctrl+V (also one that starts with Escape, such as Alt+Enter) | open, length unknown: only Enter or Ctrl+C closes it |
-| focus and mouse reports, query replies | not typing |
+| focus and mouse reports | not typing |
 
 - **No time limit:** a half line stays open when the browser closes or detaches.
 - **A returning prompt does not close it:** text typed while a command ran is not yet visible to the shell when it prints its prompt, and then appears on the new line. An agent's text would land in it.

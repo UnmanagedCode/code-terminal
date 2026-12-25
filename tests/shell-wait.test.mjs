@@ -197,8 +197,8 @@ test('a wait that ends by itself leaves no listener on the abort signal', async 
 });
 
 // Invariant: what the terminal sends by itself is not the user typing, so it takes nothing from the agent.
-test('focus, mouse reports and query replies leave an agent\'s input tracked', async () => {
-  for (const report of ['\x1b[I', '\x1b[<0;10;5M', '\x1b[24;80R']) {
+test('focus and mouse reports leave an agent\'s input tracked', async () => {
+  for (const report of ['\x1b[I', '\x1b[<0;10;5M']) {
     const s = typedInto('x\r');
     const page = new StubSocket();
     s.session.attach(page, {});

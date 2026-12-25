@@ -65,11 +65,9 @@ test('the key after Ctrl+V is taken literally: an Enter there does not submit', 
   }
 });
 
-test('focus reports, mouse reports and query replies are not typing', () => {
+test('focus and mouse reports are not typing', () => {
   for (const r of [
     '\x1b[I', '\x1b[O', '\x1b[<0;10;5M', '\x1b[<35;1;1m', Buffer.from('\x1b[M \xff\xe0', 'latin1'),
-    '\x1b[?1;2c', '\x1b[>0;276;0c', '\x1b[0n', '\x1b[24;80R', '\x1b[?3;4R', '\x1b[?2004;1$y', '\x1b[4;2$y', '\x1bP1$r0m\x1b\\',
-    '\x1b]11;rgb:1b1b/1919/1717\x1b\\', '\x1b]4;7;rgb:d3d3/d7d7/cfcf\x1b\\',
   ]) assert.equal(open(r), false, JSON.stringify(r.toString('latin1')));
 });
 
@@ -115,7 +113,7 @@ test('feed tells whether a key was pressed, and whether the line was submitted',
   for (const m of ['l', '\x7f', '\x04', '\x1b[A', '\x1b\r', '\x1b[200~one\rtwo\r\x1b[201~']) assert.deepEqual(fed(m), { keys: true, submitted: false }, JSON.stringify(m));
   assert.deepEqual(fed('\x16', '\r'), { keys: true, submitted: false }, 'a quoted Enter');
   assert.deepEqual(fed('\r', 'x'), { keys: true, submitted: false }, 'an earlier message does not count');
-  for (const m of ['\x1b[I', '\x1b[<0;10;5M', '\x1b[24;80R', '']) assert.deepEqual(fed(m), { keys: false, submitted: false }, JSON.stringify(m));
+  for (const m of ['\x1b[I', '\x1b[<0;10;5M', '']) assert.deepEqual(fed(m), { keys: false, submitted: false }, JSON.stringify(m));
 });
 
 // Invariant: only what the user types moves the line; a prompt, or a faked mark, neither frees nor blocks it.

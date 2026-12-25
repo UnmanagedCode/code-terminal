@@ -46,7 +46,7 @@ cc is only the byte pipe: the backend owns sessions, scrollback and reattach. A 
 | `keys.js` | key names → bytes |
 | `wsGateway.js` | the `io` upgrade: guard → lookup → attach |
 
-`shared/layout.js` holds the layout validator and limits, and `shared/terminal.js` the terminal limits (`SCROLLBACK_LINES`, `TITLE_MAX_CHARS`), access levels and fallback colours, and `shared/terminalInput.js` what input bytes mean (Ctrl and cursor keys, query replies, pointer and focus reports); the frontend imports the same files.
+`shared/layout.js` holds the layout validator and limits, and `shared/terminal.js` the terminal limits (`SCROLLBACK_LINES`, `TITLE_MAX_CHARS`), access levels and fallback colours, and `shared/terminalInput.js` what input bytes mean (Ctrl and cursor keys, pointer and focus reports); the frontend imports the same files.
 
 ## Session lifecycle
 
@@ -72,7 +72,7 @@ Programs ask the terminal things (device attributes, cursor position, modes, col
 
 - **Mirror:** its `onData` replies go upstream while the shell runs. It is created with `cursorBlink: true`, like the page's terminal, so mode reports match.
 - **Colours:** the mirror has no theme. `TerminalColors` handles OSC 4/10/11/12 and their resets, and replies in xterm's format from what programs set, the page's last reported colours (`FALLBACK_COLORS` before any) and xterm's default palette.
-- **The page stays silent** (`frontend/src/terminal/queryReplies.ts`). Pure queries are swallowed by parser handlers. A colour sequence can also set a colour, so xterm handles it and only its reply is dropped, only while it is being handled: a paste of the same bytes goes out.
+- **The page stays silent** (`frontend/src/terminal/queryReplies.ts`): parser handlers swallow every sequence that asks, so nothing the page sends is filtered. A colour sequence asks when it has a `?` value; one that both sets and asks does not set the colour in the page.
 
 ## Worktree sweep
 
@@ -145,7 +145,7 @@ $HOME/.local/state/code-terminal/       same shell/ and history/ on any other Sy
 | `api.ts` | REST calls; relative URLs; JSON content type on every mutation; layout saves and kills use `keepalive` so they outlive an unload |
 | `layout/tree.ts` | pure tree operations (`split`, `close`, `focusAfterClose`, `setRatio`, `updatePane`); validator from `shared/layout.js` |
 | `layout/SplitView.tsx` | recursive render; divider drag via CSSOM `flex-basis` |
-| `terminal/TerminalPane.tsx` | xterm lifecycle (fit + web-links addons), states, Restart, link tooltip; `onData` drops replies to queries, then runs through the pane's `Modifiers.apply` before `sendInput`; bar keys enter through `term.input` |
+| `terminal/TerminalPane.tsx` | xterm lifecycle (fit + web-links addons), states, Restart, link tooltip; `onData` runs through the pane's `Modifiers.apply` before `sendInput`; bar keys enter through `term.input` |
 | `terminal/PaneHeader.tsx` | the header; every variant is in the DOM and container queries in `index.css` choose by the header's own width |
 | `terminal/AccessSwitch.tsx` | the access switch, its menu, and where focus goes after it |
 | `terminal/useHeldLine.ts` | true once the user's line has kept agents out for `HELD_HINT_DELAY_MS` |
