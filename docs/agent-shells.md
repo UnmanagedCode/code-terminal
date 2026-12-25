@@ -115,6 +115,7 @@ After the last step the call ends with the first of these:
 
 - **Repeated rows:** three or more identical rows of a screen become `[rows 3-62: ~]`, or `[rows 3-62: empty]`, numbered as `cursor.row`. Scrollback lines, shown under `--- scrollback, N lines`, become `[N lines: …]`. Nothing is dropped: the marker holds the row's text. A single row that itself reads like a marker, or like `--- screen`, gets one too: `[rows 4-4: [rows 2-4: Y]]`. Rows that read `empty` are never collapsed.
 - **Limits:** the last `RECENT_MAX_CHARS` characters of output from `type_shell` and `wait_shell`, shared by the outputs of several commands, and of a matched line; the last `VIEW_MAX_CHARS` of a screen and of what `read_shell` returns. A cut text says how much is missing and which call returns it.
+- **`since`** of `type_shell` stands in the first line, after `position`, unless the call ended with `reason` `command` or `exit`: those leave nothing to wait for.
 - **A finished command** shows its exit code and its own output; beside a screen, the exit code only.
 
 ## Refusals

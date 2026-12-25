@@ -3,7 +3,11 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { VIEWS } from '../lib/toolViews.js';
 import { SHELLS, openTools, skipWithout, which } from './realShells.mjs';
+
+// The `since` an agent finds in the first line of the text view.
+const sinceShown = (r) => Number(/^.*, since (\d+)/.exec(VIEWS.type_shell(r))?.[1]);
 
 for (const name of Object.keys(SHELLS)) {
   const it = (what, fn, { skip = false } = {}) => test(`${name}: ${what}`, { skip }, async () => {
@@ -59,6 +63,27 @@ for (const name of Object.keys(SHELLS)) {
       await s.prompt(r.since);
       const end = await s.use('wait_shell', { command: true, since: r.since });
       assert.deepEqual([end.reason, end.commands.map((c) => c.exitCode)], ['command', [6]]);
+    });
+
+    it('the since in the text view gets the exit code of a full-screen program', async (s) => {
+      const r = await s.use('type_shell', { text: "printf '\\033[?1049h'; read x; printf '\\033[?1049l'; (exit 6)\n" });
+      assert.equal(r.fullScreen, true);
+      const since = sinceShown(r);
+      s.agent('\r');
+      await s.prompt(since);
+      const end = await s.use('wait_shell', { command: true, since });
+      assert.deepEqual([end.reason, end.commands.map((c) => c.exitCode)], ['command', [6]]);
+    });
+
+    it('the since in the text view finds what input typed into a nested shell prints, before and after the wait begins', async (s) => {
+      await s.use('type_shell', { text: 'sh\n', quietMs: 300 });
+      const r = await s.use('type_shell', { text: "echo ea''rly; read x; echo la''te\n" });
+      assert.deepEqual([r.reason, r.untracked], ['quiet', 'program-running']);
+      const since = sinceShown(r);
+      assert.equal((await s.use('wait_shell', { text: ['early'], since })).match?.beforeCall, true);
+      const wait = s.use('wait_shell', { text: ['late'], since });
+      s.agent('\r');
+      assert.equal((await wait).reason, 'text');
     });
 
     it('a command typed at an empty prompt right after clear is running and gives output', async (s) => {

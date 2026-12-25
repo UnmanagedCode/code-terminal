@@ -484,6 +484,45 @@ test('since reaches a command whose result is only out of reach for the moment',
   assert.deepEqual((await waitFor(c, early.result.since)).commands.map((x) => x.exitCode), [7]);
 });
 
+// Invariant: an agent that reads only the text view can go on waiting after every end that leaves something to wait for.
+test('the text view names the since of the JSON after every end but a finished command and an ended shell', async () => {
+  const one = { text: 'x\n' };
+  const two = { steps: [step('x\n'), step('y\n')] };
+  const running = `x\r\n${MARK('C')}out`;
+  for (const [what, args, event, ended, named, before = ''] of [
+    ['a command still runs', one, (s) => s.print(running), [1, 0, 'quiet'], true],
+    ['a full-screen program shows', one, (s) => s.print(`${running}\x1b[?1049hvim`), [1, 0, 'quiet'], true],
+    ['typed into a running program', one, (s) => s.print('x\r\nout'), [1, 0, 'quiet'], true, 'prog\r'],
+    ['no Enter was typed', { text: 'x' }, (s) => s.print('x'), [1, 0, 'quiet'], true],
+    ['the time was up in the last wait', { ...one, timeoutMs: 1000 }, (s) => s.print(running), [1, 0, 'timeout'], true],
+    ['the time was up between the steps', { ...two, timeoutMs: 100 }, (s) => s.print(running), [1, 1, 'timeout'], true],
+    ['the user typed', two, (s) => s.user('k'), [1, 1, 'user-typed'], true],
+    ['another agent typed', two, (s) => { s.session.type(Buffer.from('other')); }, [1, 1, 'other-input'], true],
+    ['access was lowered to read', two, (s) => s.session.setAccess('read'), [1, 1, 'access'], true],
+    ['the command finished', one, (s) => s.print(`${running}\r\n${PROMPT(4)}`), [1, 0, 'command'], false],
+    ['the shell ended', one, (s) => s.end(3), [1, 0, 'exit'], false],
+    ['the shell ended between the steps', two, (s) => s.end(3), [1, 1, 'exit'], false],
+  ]) {
+    const s = await ready();
+    if (before) {
+      s.session.type(Buffer.from(before));
+      s.print(`${before}\n${MARK('C')}`);
+      await s.turns();
+    }
+    const w = await s.type(args);
+    event(s);
+    await s.turns();
+    for (let ms = 0; ms < 3000 && !w.settled; ms += 100) await s.pass(100);
+    assert.deepEqual(typedOf(w.result), ended, what);
+    const since = /^.*, position \d+, since (\d+)/.exec(VIEWS.type_shell(w.result))?.[1];
+    assert.equal(since, named ? String(w.result.since) : undefined, what);
+    if (!named) continue;
+    s.print('LATER');
+    const found = await s.call('wait_shell', { text: ['LATER'], since: Number(since), timeoutMs: 1000 });
+    assert.equal(found.reason, 'text', what);
+  }
+});
+
 test('nothing is running in a shell that has ended', async () => {
   for (const args of [{ text: 'exit 3\n' }, { steps: [step('exit 3\n'), step('more')] }]) {
     const s = await ready();

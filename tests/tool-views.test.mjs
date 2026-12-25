@@ -119,7 +119,9 @@ test('beside a screen a finished command gives its exit code, not its output', (
   }
 });
 
-test('a command that still runs is pointed to with the since that reaches it', () => {
-  assert.match(typed(output('x', { running: true, since: 77 })), /wait_shell with command: true, since 77\./);
-  assert.doesNotMatch(typed(output('x', { running: false, since: 77 })), /since 77/);
+test('a command that still runs is pointed to, and the since that reaches it is named once', () => {
+  const text = typed(output('x', { running: true, since: 77 }));
+  assert.match(text, /^Still running\..*wait_shell with command: true/m);
+  assert.equal(text.match(/77/g).length, 1);
+  assert.doesNotMatch(typed(output('x', { running: false, since: 77 })), /Still running/);
 });
