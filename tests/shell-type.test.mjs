@@ -365,7 +365,6 @@ test('two sequences at once never mix silently: the first to be overtaken stops 
 test('an invalid step types nothing at all, and the refusal names its place but not its text', async () => {
   for (const [place, steps] of [
     ['steps[2].keys[0]', [step('one'), step('two'), { keys: ['SECRET'] }]],
-    ['steps[1].text', [step('one'), step('SECRET\x03')]],
     ['steps[1].text', [step('one'), { text: 7 }]],
     ['steps[1].text', [step('one'), step('SECRET'.repeat(6000))]],
     ['steps[1].text', [step('one'), {}]],

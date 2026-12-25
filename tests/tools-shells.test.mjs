@@ -20,7 +20,7 @@ const userTypes = async (h, s, c, text) => {
   await until(() => h.typed(s.term).length >= before + text.length, 2000, 'the typed bytes');
 };
 
-test('type_shell sends text, then keys, with newline as Enter and arrows in the program\'s mode', withTools(async (h) => {
+test('type_shell sends text, then keys, with newline or CRLF as one Enter, and arrows in the program\'s mode', withTools(async (h) => {
   const s = await h.openAs('main');
   const r = await h.use('main', 'type_shell', { shell: s.shell, text: 'a\nb\té', keys: ['Up', 'Ctrl+c'], quietMs: 100 });
   assert.equal(r.since, 0);
@@ -28,13 +28,15 @@ test('type_shell sends text, then keys, with newline as Enter and arrows in the 
   await h.print(s, 'x\x1b[?1h');
   assert.equal((await h.use('main', 'type_shell', { shell: s.shell, keys: ['Up'], quietMs: 100 })).since, 1);
   await until(() => h.typed(s.term).endsWith('\x03\x1bOA'), 2000, 'the application-mode arrow');
+  await h.use('main', 'type_shell', { shell: s.shell, text: 'c\r\nd\x03', quietMs: 100 });
+  await until(() => h.typed(s.term).endsWith('\x1bOAc\rd\x03'), 2000, 'the CRLF and the control character');
 }));
 
 test('bad arguments are refused with the rule, and what was typed is not repeated', withTools(async (h) => {
   const s = await h.openAs('main');
   const at = { shell: s.shell };
   for (const [tool, args] of [
-    ['type_shell', at], ['type_shell', { ...at, keys: [] }], ['type_shell', { ...at, text: '', keys: [] }], ['type_shell', { ...at, text: 'hunter2\x03' }], ['type_shell', { ...at, text: 'hunter2\r' }], ['type_shell', { ...at, text: 'hunter2\x85' }],
+    ['type_shell', at], ['type_shell', { ...at, keys: [] }], ['type_shell', { ...at, text: '', keys: [] }],
     ['type_shell', { ...at, keys: ['hunter2'] }], ['type_shell', { ...at, text: 'hunter2'.repeat(5000) }], ['type_shell', { ...at, text: 7 }], ['type_shell', { text: 'hunter2' }],
     ['type_shell', { ...at, txet: 'hunter2' }],
     ['read_shell', { ...at, lines: 5001 }], ['read_shell', { ...at, lines: -1 }], ['read_shell', { ...at, lines: 1, since: 0 }], ['read_shell', { ...at, since: 1 }], ['read_shell', { ...at, since: -1 }],

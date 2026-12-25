@@ -46,7 +46,7 @@ Declared in `conductor.plugin.json` (descriptions, input and output schemas), im
 | `close_shell` | `shell` | `type`, and opened by an agent | no |
 
 - An argument a tool does not know is refused. An empty `keys` or `text` array counts as omitted. Ranges: the constants at the top of `lib/tools.js`.
-- **`text`** may hold no control character except newline (presses Enter) and tab. **`keys`** are names (`lib/keys.js`): `Enter`, `Tab`, `Escape`, arrows, `F1`–`F12`, `Ctrl+<letter>`, `Alt+<character>`, …; an unknown name is refused with the list. Arrows, Home and End follow the program's application-cursor mode.
+- **`text`** is typed as it is; a newline, also as CRLF, presses Enter. **`keys`** are names (`lib/keys.js`): `Enter`, `Tab`, `Escape`, arrows, `F1`–`F12`, `Ctrl+<letter>`, `Alt+<character>`, …; an unknown name is refused with the list. Arrows, Home and End follow the program's application-cursor mode.
 - **Results** are JSON and complete; cc gives `run_code` programs the JSON and a session's own calls a shortened [text view](#what-a-result-shows).
 - For a private shell, every field of a `list_shells` entry after `link` is `null`.
 - **`link`** opens the shell's checkout in cc and shows the shell ([rules](protocol.md#shell-link)): `http://cc.internal/#plugin/code-terminal/?project=<p>[&worktree=<w>]&shell=<id>`.
