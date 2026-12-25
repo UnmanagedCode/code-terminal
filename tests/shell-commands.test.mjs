@@ -11,6 +11,8 @@ import { SHELLS, makeHome, openShell, promptRc, skipWithout } from './realShells
 // A program that prints `on` once it runs. bash itself can lose a Ctrl+C that
 // comes between two commands of a line, so the shell must not print the sign to press it.
 const SLEEPER = "sh -c 'echo on; exec sleep 60'";
+// Shell code that waits until the test removes `file` from the home directory.
+const waitWhile = (file) => `while [ -e ~/${file} ]; do sleep .01; done`;
 
 for (const name of Object.keys(SHELLS)) {
   const it = (what, fn, opts = {}) => test(`${name}: ${what}`, async () => {
@@ -127,18 +129,21 @@ for (const name of Object.keys(SHELLS)) {
     });
 
     // Invariant: the shell reports a line typed ahead as waiting, also when a program that read single keys left it, and the next command never gets its result.
-    for (const [what, program] of [['a program', 'sleep .3'], ['a program that reads single keys', 'stty -icanon -echo; sleep .3; stty sane']]) {
+    for (const [what, program] of [['a program', `echo on; ${waitWhile('busy')}`], ['a program that reads single keys', `stty -icanon; echo on; ${waitWhile('busy')}; stty sane`]]) {
       test(`${name}: a line typed ahead of ${what} is not the next command`, async () => {
         // A hook after the shell's own holds the prompt between its mark and the waiting line.
-        const hook = 'while [ -e ~/held ]; do sleep .01; done';
-        const s = await openShell(name, { home: makeHome(name, promptRc(name, name === 'bash' ? `PROMPT_COMMAND='${hook}'\n` : `precmd_functions=(hold)\nhold() { ${hook} }\n`)) });
-        const held = path.join(s.home, 'held');
+        const hook = waitWhile('held');
+        const s = await openShell(name, { home: makeHome(name, promptRc(name, name === 'bash' ? `PROMPT_COMMAND='${hook}'\n` : `precmd_functions=(hold)\nhold() { ${hook} }\n`)), still: true });
+        const [busy, held] = ['busy', 'held'].map((file) => path.join(s.home, file));
         try {
-          const at = s.agent(`echo on; ${program}\r`);
+          fs.writeFileSync(busy, '');
+          const at = s.agent(`${program}\r`);
           await s.shows('\non\n', at);
           fs.writeFileSync(held, '');
           const ahead = s.agent('(exit 5)\r');
+          await s.shows('(exit 5)\n', ahead); // The terminal's echo: the line has arrived.
           const before = s.raw.length;
+          fs.rmSync(busy);
           await until(() => /;P;\d+;\d\x07/.test(s.raw.slice(before)), 10_000, 'the prompt mark');
           const next = s.agent('(exit 7)\r');
           fs.rmSync(held);

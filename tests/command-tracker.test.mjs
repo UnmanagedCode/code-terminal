@@ -467,6 +467,20 @@ test('a Ctrl+C or a refused command at a prompt is in doubt until the next promp
   }
 });
 
+// Invariant: before the first prompt only an agent's first input is tracked, and only while nothing else was sent.
+test('before the first prompt, a command after other input of an agent is not tracked', () => {
+  const s = setup();
+  const first = s.agent('a\r');
+  assert.deepEqual(s.status(first), PENDING);
+  const second = s.agent('b\r');
+  const third = s.agent('c\r');
+  for (const r of [first, second, third]) assert.deepEqual(s.status(r), untracked('other-input'));
+
+  const t = setup();
+  t.tracker.agentInput(t.log.end, '\x03');
+  assert.deepEqual(t.status(t.agent('a\r')), untracked('other-input'));
+});
+
 // Invariant: agents' input neither hides nor ends the doubt about the user's.
 test('a prompt that ends the doubt about an agent\'s input leaves that about the user\'s', () => {
   const s = setup().ready();
