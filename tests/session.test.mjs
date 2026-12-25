@@ -205,6 +205,30 @@ test('a paste gives one userLine message, and one that ends as it began gives no
   s.kill();
 });
 
+// Invariant: only the user's own input moves the user's line, so an agent's half line never blocks agents or shows as the user's.
+test('what an agent types neither opens nor closes the user\'s line, with or without Enter', async () => {
+  const { s, upstream } = newSession({ reportsCommands: true });
+  const client = await attached(s);
+  const typedUpstream = () => upstream.binaryOut().toString();
+  s.type(Buffer.from('npm run'));
+  assert.equal(s.userTyping, false);
+  assert.deepEqual(lineMessages(client), []);
+  s.type(Buffer.from(' dev'));
+  assert.equal(s.userTyping, false);
+  const submitted = s.type(Buffer.from('\r'));
+  assert.equal(typedUpstream(), 'npm run dev\r');
+  // Tracked as the agent's own: nothing before it counted as the user's.
+  assert.equal(s.commands.status(s.commands.recordAt(submitted)).untracked, null);
+  assert.equal(s.userTyping, false);
+  assert.deepEqual(lineMessages(client), []);
+
+  types(client, 'half');
+  s.type(Buffer.from('\r'));
+  assert.equal(s.userTyping, true);
+  assert.deepEqual(lineMessages(client), [{ type: 'userLine', open: true }]);
+  s.kill();
+});
+
 // Invariant: a line freed by the end of a full-screen program is reported without any key.
 test('leaving full screen reports the freed line', async () => {
   const clock = { t: 0 };

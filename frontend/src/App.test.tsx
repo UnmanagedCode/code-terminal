@@ -1034,6 +1034,26 @@ test('closing a tab names the shells agents opened in it', async () => {
   expect((await screen.findByRole('dialog')).textContent).toContain('2 running shells will be killed. An agent opened 1 of them: “dev server”.');
 });
 
+// Invariant: the warning is about what the close still kills: a shell this page closed is out of it, though the listing still has it.
+test.each([
+  ['the user\'s shell is left', [], '1 running shell will be killed.'],
+  ['another agent\'s shell is left', [agent(S3, 3, 'tests')], '2 running shells will be killed. An agent opened 1 of them: “tests”.'],
+])('closing a tab leaves out an agent\'s shell closed through its pane: %s', async (_n, others, warning) => {
+  shellOf = () => ({ openedBy: 'agent', name: 'dev server', running: true });
+  const calls = host({ layouts: { 'api/layouts/alpha': two }, listed: [info(S1, 1), agent(S2, 2, 'dev server'), ...others] });
+  at('?project=alpha');
+  render(<App />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Close p2' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Kill shell' }));
+  expect(deletes(calls)).toEqual([`api/sessions/${S2}`]);
+  await settle();
+  const before = listings(calls);
+  fireEvent.click(screen.getByRole('button', { name: 'Close alpha' }));
+  expect((await screen.findByText(/will be killed/)).textContent).toBe(warning);
+  expect(listings(calls)).toBeGreaterThan(before);
+  expect(screen.getByRole('dialog').textContent).not.toContain('dev server');
+});
+
 // Invariant: when it cannot be known what a close kills, the user is asked, with nothing claimed from an older listing.
 test('closing a tab while the listing fails warns of an unknown list, and closes only once confirmed', async () => {
   const calls = host({ layouts: { 'api/layouts/alpha': p1 }, listed: [info(S1, 1)] });

@@ -710,6 +710,19 @@ describe('TerminalPane', () => {
       expect(label()).toBe('Agent access: Agents can type');
     });
 
+    // Invariant: a refusal is told also when no level is known any more, and then names none.
+    test('a refusal after a newer listing lacks the shell is told without a level', async () => {
+      const change = heldChange();
+      const onProblem = vi.fn();
+      await attach(USER, 'private', { listed: row(), onSetAccess: change.onSetAccess, onProblem });
+      pick('Agents can read');
+      update({ listed: null, listedAt: moment() });
+      expect(access()).toBeNull();
+      await change.refuse(new Error('no such session'));
+      expect(onProblem).toHaveBeenCalledTimes(1);
+      expect(render(<p data-testid="told">{onProblem.mock.calls[0][0]}</p>).getByTestId('told').textContent).toBe('Agent access not changed for “npm run dev”. no such session');
+    });
+
     // Invariant: a pane that has learned that the chosen level holds reports nothing, though the answer was lost or refused.
     test.each([
       ['heard', new TypeError('Failed to fetch')],
