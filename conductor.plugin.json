@@ -17,6 +17,7 @@
     { "label": "Open terminal", "scope": "project", "path": "/" },
     { "label": "Open terminal", "scope": "worktree", "path": "/" }
   ],
+  "claudePlugin": "claude",
   "mcp": {
     "endpoint": "/api/mcp",
     "timeoutMs": 120000,

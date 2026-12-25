@@ -18,6 +18,19 @@ test('the manifest adds "Open terminal" to project and worktree menus, pointing 
   assert.equal(manifest.frontend.path, '/');
 });
 
+// Invariant: cc loads the declared directory as a Claude Code plugin, and a skill loads by its frontmatter.
+test('the manifest\'s claudePlugin directory holds a plugin whose skills have a name and a description', () => {
+  const root = new URL(`../${manifest.claudePlugin}/`, import.meta.url);
+  assert.ok(JSON.parse(fs.readFileSync(new URL('.claude-plugin/plugin.json', root), 'utf8')).name);
+  const skills = fs.readdirSync(new URL('skills/', root));
+  assert.ok(skills.length > 0);
+  for (const dir of skills) {
+    const [, frontmatter = ''] = /^---\n([\s\S]*?)\n---\n/.exec(fs.readFileSync(new URL(`skills/${dir}/SKILL.md`, root), 'utf8')) ?? [];
+    assert.match(frontmatter, new RegExp(`^name: ${dir}$`, 'm'), dir);
+    assert.match(frontmatter, /^description: \S/m, dir);
+  }
+});
+
 const tool = (name) => manifest.mcp.tools.find((t) => t.name === name);
 
 test('the manifest declares exactly the tools the backend runs, each with a text view', () => {
