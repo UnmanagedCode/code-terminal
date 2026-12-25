@@ -173,7 +173,7 @@ The shell integration (`shell/bashrc`, `shell/zsh/.zlogin`) prints private OSC s
 
 ## What the backend sends cc
 
-- **Terminal:** `GET $CONDUCTOR_URL/api/terminal?spec=…`, dialled with **no `Origin`** (cc refuses any). The spec keys are exactly `SPEC_KEYS` and its env names exactly `SPEC_ENV_KEYS` (`lib/shellLaunch.js`): paths and names, never secrets, since the request line may be logged.
+- **Terminal:** `GET $CONDUCTOR_URL/api/terminal?spec=…`, dialled with **no `Origin`** (cc refuses any). `buildSpec` (`lib/shellLaunch.js`) makes the spec: paths and names, never secrets, since the request line may be logged.
 
 | Shell | `argv` | `env` |
 |---|---|---|

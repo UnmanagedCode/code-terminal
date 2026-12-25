@@ -2,31 +2,27 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { buildSpec, createShellLaunch, validProjectName, SPEC_KEYS, SPEC_ENV_KEYS } from '../lib/shellLaunch.js';
+import { buildSpec, createShellLaunch, validProjectName } from '../lib/shellLaunch.js';
 import { createCcClient } from '../lib/ccClient.js';
 import { startFakeCc, runForReal } from './fakeCc.mjs';
 import { tmpDir } from './helpers.mjs';
 
 const at = { base: '/data', dir: '/data/shell/abc', project: 'alpha', worktree: null, cols: 80, rows: 24 };
+// What every spec for `at` holds.
+const spec = { project: 'alpha', worktree: null, cols: 80, rows: 24, term: 'xterm-256color' };
+const env = { HISTFILE: '/data/history/alpha', CODE_TERMINAL_HISTFILE: '/data/history/alpha', COLORTERM: 'truecolor' };
 
+// Invariant of the next three: the whole spec is as given, so nothing else reaches the request line, which may be logged.
 test('bash runs interactive with the integration init file and the project HISTFILE', () => {
-  const s = buildSpec({ ...at, shell: '/usr/bin/bash' });
-  assert.deepEqual(s.argv, ['/usr/bin/bash', '--init-file', '/data/shell/abc/bashrc', '-i']);
-  assert.equal(s.env.HISTFILE, '/data/history/alpha');
-  assert.equal(s.env.ZDOTDIR, undefined);
+  assert.deepEqual(buildSpec({ ...at, shell: '/usr/bin/bash' }), { ...spec, argv: ['/usr/bin/bash', '--init-file', '/data/shell/abc/bashrc', '-i'], env });
 });
 
 test('zsh runs as a login shell with ZDOTDIR on the wrapper directory', () => {
-  const s = buildSpec({ ...at, shell: '/bin/zsh' });
-  assert.deepEqual(s.argv, ['/bin/zsh', '-l']);
-  assert.equal(s.env.ZDOTDIR, '/data/shell/abc/zsh');
-  assert.equal(s.env.HISTFILE, '/data/history/alpha');
+  assert.deepEqual(buildSpec({ ...at, shell: '/bin/zsh' }), { ...spec, argv: ['/bin/zsh', '-l'], env: { ...env, ZDOTDIR: '/data/shell/abc/zsh' } });
 });
 
 test("any other shell gets cc's default login shell (no argv) and HISTFILE only", () => {
-  const s = buildSpec({ ...at, shell: '/usr/bin/fish' });
-  assert.equal(s.argv, undefined);
-  assert.equal(s.env.HISTFILE, '/data/history/alpha');
+  assert.deepEqual(buildSpec({ ...at, shell: '/usr/bin/fish' }), { ...spec, env });
 });
 
 test('projects A and B get different HISTFILEs; worktrees of one project share one', () => {
@@ -36,18 +32,6 @@ test('projects A and B get different HISTFILEs; worktrees of one project share o
   assert.notEqual(a.env.HISTFILE, b.env.HISTFILE);
   assert.equal(a.env.HISTFILE, aw.env.HISTFILE);
   assert.equal(aw.worktree, 'feature');
-});
-
-test('the spec sent to cc carries exactly the allowed keys, and env only paths and names', () => {
-  for (const shell of ['/bin/bash', '/bin/zsh', '/bin/sh']) {
-    const s = buildSpec({ ...at, shell });
-    for (const k of Object.keys(s)) assert.ok(SPEC_KEYS.includes(k), `${shell}: spec key ${k}`);
-    for (const k of Object.keys(s.env)) assert.ok(SPEC_ENV_KEYS.includes(k), `${shell}: env key ${k}`);
-    assert.equal(s.term, 'xterm-256color');
-    assert.equal(s.env.COLORTERM, 'truecolor');
-  }
-  assert.deepEqual([...SPEC_KEYS].sort(), ['argv', 'cols', 'env', 'project', 'rows', 'term', 'worktree']);
-  assert.deepEqual([...SPEC_ENV_KEYS].sort(), ['CODE_TERMINAL_HISTFILE', 'COLORTERM', 'HISTFILE', 'ZDOTDIR']);
 });
 
 test('a project name of . or .., or one with a slash or other path characters, is refused', async () => {
