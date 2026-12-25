@@ -23,9 +23,10 @@ export interface TouchInput {
   // Send any pending bare-Backspace DEL now. The host calls it before sending other bytes, so the
   // Backspace lands in order (before a CR or a bar key) instead of after the guard.
   flush(): void;
-  // True while that DEL is being sent: the host must send it unmodified (an armed Alt would turn
-  // it into ESC DEL) and leave the modifier armed for the next real key.
-  readonly sendingBare: boolean;
+  // What this input is sending right now, all of it the user's, whatever event caused it. That DEL
+  // is 'bare': the host must send it unmodified (an armed Alt would turn it into ESC DEL) and
+  // leave the modifier armed for the next real key.
+  readonly sending: 'bare' | 'typed' | null;
   // Forget the field: call when bytes reached the shell by any route other than this input's own
   // insert/delete diff, so a later edit never deletes more than was typed since.
   clear(): void;
@@ -113,11 +114,10 @@ export function attachTouchInput(t: Terminal, clipboard: ClipboardLike = navigat
     pairEdited = true;
     cancelPending(); // the browser deleted (or composed) after all
   };
-  let sendingBare = false;
+  let sending: TouchInput['sending'] = null;
   const applyBare = () => {
     if (composing || pendingClear) return;
-    sendingBare = true;
-    try { send(DEL); } finally { sendingBare = false; }
+    send(DEL, 'bare');
     const chars = [...el.value];
     if (chars.length === 0) return;
     chars.pop();
@@ -129,7 +129,7 @@ export function attachTouchInput(t: Terminal, clipboard: ClipboardLike = navigat
   // Pending DELs go out now, in order. Timers are cleared first, so a DEL sent here cannot flush again.
   const flushPending = () => {
     // The host's onData flushes before every send, including the DEL being sent right now.
-    if (sendingBare) return;
+    if (sending === 'bare') return;
     const n = pending.size;
     cancelPending();
     for (let i = 0; i < n; i++) applyBare();
@@ -143,7 +143,11 @@ export function attachTouchInput(t: Terminal, clipboard: ClipboardLike = navigat
     const id = setTimeout(() => { pending.delete(id); applyBare(); }, BARE_GUARD_MS);
     pending.add(id);
   };
-  const send = (s: string) => { if (s) t.input(s); };
+  const send = (s: string, as: 'bare' | 'typed' = 'typed') => {
+    if (!s) return;
+    sending = as;
+    try { t.input(s); } finally { sending = null; }
+  };
   const onInput = (e: Event) => {
     // An edit means the browser did delete (or typed) after all. Cancel before mirroring: with an
     // input that had no beforeinput, the host's flush during the mirror send would otherwise pop
@@ -203,7 +207,7 @@ export function attachTouchInput(t: Terminal, clipboard: ClipboardLike = navigat
     if (out === null) return;
     k.preventDefault();
     flushPending();
-    t.input(out);
+    send(out);
     clear();
   };
 
@@ -271,7 +275,7 @@ export function attachTouchInput(t: Terminal, clipboard: ClipboardLike = navigat
   return {
     focus: () => { el.focus({ preventScroll: true }); },
     flush: flushPending,
-    get sendingBare() { return sendingBare; },
+    get sending() { return sending; },
     clear,
     dispose() {
       // After `t.dispose()` (unmount order allows it) xterm's element is gone: only drop our own state.

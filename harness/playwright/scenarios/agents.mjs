@@ -15,6 +15,9 @@ export async function run({ page, context, scratch, shot, issues }) {
   await scratch.api('POST', '/api/projects', { name: 'agents-demo', noProjectConventions: true });
   const wt = await createWorktree(scratch, 'agents-demo', 'feat');
   const featLabel = `agents-demo/${wt.name}`;
+  // Everything the page sends as input bytes.
+  const inputs = [];
+  page.on('websocket', (ws) => ws.on('framesent', ({ payload }) => { if (typeof payload !== 'string') inputs.push(payload.toString('latin1')); }));
   const agent = await startAgent(scratch, 'agents-demo');
   const featAgent = await startAgent(scratch, 'agents-demo', wt.name);
   const both = async (name) => {
@@ -183,7 +186,7 @@ export async function run({ page, context, scratch, shot, issues }) {
   assert.equal(await panes(page).count(), 2);
   await until(async () => (await theirs.getAttribute('class')).includes('pane-focused'), 'the shown pane to be focused');
 
-  // The hint: not for ordinary typing, only for a line left open; two lines side by side, one in a full-width pane.
+  // The hint: not for ordinary typing, only once it has kept agents out for a while; two lines side by side, one in a full-width pane.
   await typeLine(page, theirs, "printf '\\033]0;npm run dev\\007'");
   await theirs.getByText('npm run dev', { exact: true }).waitFor();
   await both('7-side-by-side');
@@ -191,6 +194,8 @@ export async function run({ page, context, scratch, shot, issues }) {
   await page.keyboard.type('echo quick', { delay: 60 });
   assert.equal(await hint(theirs).count(), 0, 'no hint while typing');
   await page.keyboard.press('Enter');
+  // Typed at the prompt: what is typed ahead of one keeps no agent out.
+  await waitText(theirs, /^quick\n[^\n]*\$\s*$/m, 'the next prompt');
   await page.keyboard.type('echo half');
   await hint(theirs).waitFor({ timeout: 8000 });
   assert.deepEqual(await paneSize(theirs), before, 'the hint does not resize the program');
@@ -215,9 +220,9 @@ export async function run({ page, context, scratch, shot, issues }) {
     }
     await page.setViewportSize({ width: 1280, height: 800 });
   };
-  // Alone on the page the pane is a new one, attached again: it hears of the open line and waits out the delay.
+  // Alone on the page the pane is a new one, attached again: it hears that agents are held back and waits out the delay.
   await hint(theirs).waitFor({ timeout: 8000 });
-  // A resize makes bash redraw its line, which is output, not typing: the line stays open.
+  // A resize makes bash redraw its line, which is output and no new prompt: agents stay held.
   await atWidths(true);
   await theirs.locator('.pane-terminal').click();
   await page.keyboard.press('Enter');
@@ -225,6 +230,28 @@ export async function run({ page, context, scratch, shot, issues }) {
   assert.equal((await agent.use('type_shell', { shell: server, text: 'echo from-agent-$((5+5))\n' })).shell, server);
   await waitText(theirs, /^from-agent-10$/m, 'the agent\'s command');
   await atWidths(false);
+
+  // vim turns on focus and mouse reports. They stop no agent, whether vim's start or the user's mouse causes them; a key does.
+  await theirs.locator('.pane-terminal').click();
+  const vim = async (meanwhile) => {
+    inputs.length = 0;
+    const call = agent.use('type_shell', { shell: server, steps: [{ text: 'vim\n', quietMs: 2000 }, { text: 'iby-agent', keys: ['Escape'] }, { text: ':qa!\n' }] });
+    await waitText(theirs, /^~/m, 'vim to start');
+    await until(() => inputs.includes('\x1b[I'), 'the report vim\'s start causes');
+    await meanwhile();
+    return call;
+  };
+  const whole = await vim(async () => {
+    await theirs.locator('.pane-name').click();
+    await until(() => inputs.includes('\x1b[O'), 'the report of the focus leaving');
+    await theirs.locator('.pane-terminal').click();
+    await until(() => inputs.some((d) => d.startsWith('\x1b[<')), 'the report of the click');
+  });
+  assert.deepEqual([whole.sent, whole.unsent], [3, 0], JSON.stringify(whole));
+  const stopped = await vim(() => page.keyboard.press('j'));
+  assert.deepEqual([stopped.reason, stopped.sent, stopped.unsent], ['user-typed', 1, 2], JSON.stringify(stopped));
+  // Inside a program the user's key holds nobody back.
+  assert.equal((await agent.use('type_shell', { shell: server, text: ':qa!\n', quietMs: 5000 })).shell, server);
 
   // Contrast, from the colours as computed.
   const user = await newShellBeside(page, theirs);

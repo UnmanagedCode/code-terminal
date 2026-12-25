@@ -95,7 +95,7 @@ export async function run({ page, scratch, shot }) {
   await tap(theirs.getByRole('button', { name: 'Split side by side' }));
   await until(async () => (await panes(page).count()) === 3, 'a side-by-side pane');
   await waitRunning(panes(page).nth(2));
-  // The split attached the pane again, and the line is still open.
+  // The split attached the pane again, and agents are still held back.
   await theirs.locator('.access-badge').waitFor({ timeout: 8000 });
   await headers('held, side by side', server);
   await both('6-side-by-side');

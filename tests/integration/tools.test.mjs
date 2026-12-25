@@ -141,8 +141,11 @@ test('commands typed right after vim was left give their exit codes, on this mac
   }
 });
 
-test('the user\'s half line blocks an agent, in a real shell and a real browser socket', opts, async () => {
+// Invariant: through a real cc too, the page's key message holds an agent and the shell's next mark frees it.
+test('what the user types at the prompt blocks an agent, in a real shell and a real browser socket', opts, async () => {
   const { shell } = await open('main', { name: 'shared' });
+  // A command that has finished: the shell is at its prompt.
+  assert.equal((await use('main', 'type_shell', { shell, text: 'true\n', quietMs: 20_000 })).reason, 'command');
   const page = await attach(scratch, shell);
   page.send('echo us');
   await page.waitFor('echo us');

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { AGENT_SHELLS_PER_CHECKOUT } from '../lib/sessionManager.js';
 import { RECENT_MAX_CHARS, VIEWS, VIEW_MAX_CHARS } from '../lib/toolViews.js';
-import { attach, callTool, quietLog, toolHarness, until } from './helpers.mjs';
+import { KEY_MESSAGE, attach, callTool, quietLog, toolHarness, until } from './helpers.mjs';
 
 const withTools = (fn, opts) => async () => {
   const h = await toolHarness(opts);
@@ -16,6 +16,7 @@ const page = async (h, s) => {
 // Sends what the user types, and waits until the backend passed it on.
 const userTypes = async (h, s, c, text) => {
   const before = h.typed(s.term).length;
+  c.ws.send(KEY_MESSAGE);
   c.ws.send(Buffer.from(text), { binary: true });
   await until(() => h.typed(s.term).length >= before + text.length, 2000, 'the typed bytes');
 };
@@ -122,8 +123,10 @@ test('each line of a screen\'s text is one row, so the cursor\'s is found, and o
   }
 }));
 
-test('an unfinished user line blocks agents\' typing, before the send and for good, and Enter frees it', withTools(async (h) => {
+// Invariant: while the user has typed at the prompt every `type_shell` is refused and sends nothing, also with no page left; the next prompt frees it.
+test('typing at the prompt blocks agents, also once the page has left, until the next prompt', withTools(async (h) => {
   const s = await h.openAs('main');
+  await h.print(s, PROMPT());
   const c = await page(h, s);
   await userTypes(h, s, c, 'half');
   assert.equal((await h.use('main', 'list_shells')).shells[0].userLine, true);
@@ -133,23 +136,13 @@ test('an unfinished user line blocks agents\' typing, before the send and for go
   assert.ok(r.error.includes(r.details.link), 'the message names the shell the user has to go to');
   c.ws.close();
   await until(() => c.closed !== null, 2000, 'the page to leave');
-  assert.equal((await h.use('main', 'type_shell', { shell: s.shell, text: 'AGENT\n' })).code, 'USER_TYPING', 'an abandoned line still blocks');
-  const again = await page(h, s);
-  await userTypes(h, s, again, '\r');
-  assert.equal(h.typed(s.term), 'half\r', 'a refused call sent something');
+  assert.equal((await h.use('main', 'type_shell', { shell: s.shell, text: 'AGENT\n' })).code, 'USER_TYPING', 'the page has left');
+  assert.equal(h.typed(s.term), 'half', 'a refused call sent something');
+  await h.print(s, PROMPT());
+  assert.equal((await h.use('main', 'list_shells')).shells[0].userLine, false);
   assert.equal((await h.use('main', 'type_shell', { shell: s.shell, text: 'ok', quietMs: 100 })).code, undefined);
-  await until(() => h.typed(s.term) === 'half\rok', 2000, 'the agent\'s text');
-}));
-
-test('leaving a full-screen program with one key lets agents type again', withTools(async (h) => {
-  const s = await h.openAs('main');
-  const c = await page(h, s);
-  await h.print(s, 'x\x1b[?1049h');
-  await userTypes(h, s, c, 'q');
-  assert.equal((await h.use('main', 'type_shell', { shell: s.shell, text: 'a' })).code, 'USER_TYPING');
-  await h.print(s, '\x1b[?1049l$');
-  assert.equal((await h.use('main', 'type_shell', { shell: s.shell, text: 'a', quietMs: 100 })).code, undefined);
-}));
+  await until(() => h.typed(s.term) === 'halfok', 2000, 'the agent\'s text');
+}, { argv: ['/bin/bash'] }));
 
 test('reading, typing and waiting leave the browser attached', withTools(async (h) => {
   const s = await h.openAs('main');

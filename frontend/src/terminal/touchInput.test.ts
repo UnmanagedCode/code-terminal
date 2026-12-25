@@ -887,6 +887,24 @@ describe('bare Backspace (SwiftKey sends most single taps as a keydown/keyup 229
       expect(sent()).toBe('\x7f\x7f-');
     });
 
+    // Invariant: a host that flushes before every send, as the pane does, sends one held-back Backspace
+    // without the others: each keeps its own guard time, and a later edit still cancels it.
+    test('sending one pending DEL leaves the next its own guard, in which an edit cancels it', () => {
+      for (const edited of [false, true]) {
+        if (edited) { touch.dispose(); t.dispose(); setup(); }
+        t.onData(() => touch.flush());
+        twoPending(); // the second keyup comes 15 ms after the first
+        vi.advanceTimersByTime(25);
+        expect(sent()).toBe('\x7f');
+        vi.advanceTimersByTime(14);
+        expect(sent()).toBe('\x7f');
+        if (edited) typeText('x');
+        vi.advanceTimersByTime(600);
+        expect(sent()).toBe(edited ? '\x7fx' : '\x7f\x7f');
+        expect(el.value).toBe(edited ? 'abcx' : 'ab');
+      }
+    });
+
     test('Ctrl+Shift+V flushes a pending DEL before the pasted text', async () => {
       focusProxy();
       typeText('abc');

@@ -13,7 +13,7 @@ import { Session } from '../lib/session.js';
 import { buildSpec } from '../lib/shellLaunch.js';
 import { waitForShell } from '../lib/shellWait.js';
 import { createTools } from '../lib/tools.js';
-import { StubSocket, quietLog, tmpDir, until } from './helpers.mjs';
+import { StubSocket, pressKeys, quietLog, tmpDir, until } from './helpers.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SHELL_DIR = path.join(here, '..', 'shell');
@@ -101,7 +101,7 @@ export async function openShell(name, { home = makeHome(name, promptRc(name)), s
   const session = new Session({ id: 's', ordinal: 1, project: 'p', worktree: null, upstream, cols: 80, rows: 24, log: quietLog, openedBy: 'agent', reportsCommands: true, now });
   if (still) {
     const start = performance.now();
-    session.commands = new CommandTracker({ reportsCommands: true, now: () => start + skipped, lastBreak: () => session.output.lastBreak });
+    session.commands = new CommandTracker({ reportsCommands: true, now: () => start + skipped });
   }
   const page = new StubSocket();
   session.attach(page, {});
@@ -110,7 +110,7 @@ export async function openShell(name, { home = makeHome(name, promptRc(name)), s
     skip: (ms) => { skipped += ms; },
     // Both return where the output stood.
     agent: (text) => session.type(Buffer.from(text)),
-    user: (text) => { page.emit('message', Buffer.from(text), true); return session.output.end; },
+    user: (text) => { pressKeys(page, text); return session.output.end; },
     // How a wait for the commands typed at `since` ends: [reason, untracked, [[exitCode, output], …]].
     async wait(since, { timeoutMs = 10_000 } = {}) {
       const r = await waitForShell({

@@ -131,7 +131,7 @@ Answered as `{error, code, details?}`; `details` is `{shell, link}` when one she
 | `SHELL_READ_ONLY` | type or close at `read`, or access lowered to it before the first step | ask the user to allow typing |
 | `SHELL_USER_OPENED` | close on a shell the user opened | ask the user to close it |
 | `SHELL_NOT_RUNNING` | type into an ended shell | open a new one |
-| `USER_TYPING` | the user has an unfinished line; nothing was typed | ask the user to press Enter or Ctrl+C there, or use another shell |
+| `USER_TYPING` | the user has typed at the shell's prompt; nothing was typed | ask the user to press Enter or Ctrl+C there, or use another shell |
 | `SHELL_LIMIT` | the checkout is at its limit | close one |
 | `OUT_OF_SCOPE` | `open_shell` names a checkout that is not the caller's | omit `project` and `worktree` |
 | `PROJECT_REQUIRED` | a conductor's `open_shell` names no project | name it |
@@ -171,7 +171,7 @@ A shell's output is also kept as plain text (`lib/outputLog.js`), addressed by *
 
 `wait_shell` with `command: true` returns `commands`: each finished command of the input typed at `since`, as `{exitCode, output}`, in order. They are there with `text`, `quiet` and `timeout` too. `type_shell` returns the same for all its steps. The shell integration prints invisible [marks](protocol.md#shell-marks); `CommandTracker` (`lib/commandTracker.js`) matches them to what was typed. Needs bash 4.4, or zsh 4.3.17 with its `zsh/zselect` module, or newer.
 
-**An agent never gets the result of the user's command as its own.** When the user's input could be involved, there is a reason instead of a result.
+**An agent never gets the result of the user's command as its own.** In doubt, there is a reason instead of a result. A line of the user's can still become part of an agent's command: see Limits.
 
 | The input | Result |
 |---|---|
@@ -190,8 +190,8 @@ A shell's output is also kept as plain text (`lib/outputLog.js`), addressed by *
 |---|---|
 | `unsupported` | another login shell, or one too old; also no first prompt within `FIRST_PROMPT_MS`, which holds for the moment only |
 | `program-running` | something runs at the time of typing: a program, SSH, a REPL, a nested shell |
-| `user-typed` | the user pressed a key less than `SETTLE_MS` before the agent typed, or before the prompt now showing appeared and that is less than `SETTLE_MS` ago; or submitted a line nothing answered yet (with no time limit: they may be inside a block); or typed before the agent's input finished |
-| `other-input` | the shell showed its prompt with input already waiting; or, since that prompt, an agent sent input that has no result yet, less than `SETTLE_MS` ago; or another agent input came before the command started |
+| `user-typed` | the user pressed a key less than `SETTLE_MS` before the prompt now showing, and that prompt is less than `SETTLE_MS` old; or before the first prompt; or before the agent's input finished |
+| `other-input` | the shell showed its prompt with input already waiting; or, since that prompt, an agent pressed Enter and has no result yet, less than `SETTLE_MS` ago; or another agent input came before the command started |
 | `not-started` | the line is at the prompt for `NOT_STARTED_MS`: an open quote or block, or a failed `!` expansion in bash |
 | `full-screen` | the command runs and shows a full-screen program |
 
@@ -199,7 +199,6 @@ A shell's output is also kept as plain text (`lib/outputLog.js`), addressed by *
 - Input that arrives while the agent's command runs does not take that command away, only the lines after it.
 - **The prompt ends an agent's earlier input:** once the shell shows a prompt with no input waiting, whatever agents sent before it no longer matters, so a command typed right after a program was quit has its result. Agent input that is still on its way to the shell when that prompt is printed can be taken for the next command.
 - An agent's own Ctrl+C does not take its running command away either. When the program ignores the Ctrl+C and still runs, a line typed after it goes to the program and is `program-running`.
-- **An Enter that crosses a prompt:** when the user's Enter came less than `SETTLE_MS` before a prompt and may not be answered, a line break in the output after that prompt counts as their unfinished line, and agents get `user-typed` until the next command. A prompt of several lines looks the same, so there one agent input goes untracked.
 - After a multi-line input whose lines were one command, the wait ends `SPLIT_GRACE_MS` after the prompt.
 
 **Limits**
@@ -207,33 +206,23 @@ A shell's output is also kept as plain text (`lib/outputLog.js`), addressed by *
 - Output printed by the user's own prompt hooks may be included.
 - After Ctrl+Z the stopped command counts as finished.
 - Keys the user types while a command runs show in its output.
+- A line with an open quote or block that the user submitted just before a prompt becomes part of the next agent command, and so of its result.
+- When the prompt after an agent's Ctrl+C arrives only after its next command was sent, that command is reported as one that ran nothing.
 - A startup file that is sourced again and assigns `PROMPT_COMMAND` removes the bash hook, and live history sharing with it: input is then `program-running` until a new shell is opened.
 
 **Fake marks.** Each shell's marks carry a random id, so marks in ordinary files and recordings of other shells are ignored. A program that learns this shell's id (`set` shows it, a raw recording of this shell holds it) can fake them.
 
-- It can end a wait early, give it a wrong exit code or output range, or make agents see `untracked`.
-- It cannot change access, release or set the user's line (marks never reach `UserLine`, and `type_shell` never asks the tracker), shift positions or text, write input to the shell, change the page, or grow memory: a mark is at most `OSC_MAX` characters (`lib/outputLog.js`), and an input gets at most one command per line.
+- It can end a wait early, give it a wrong exit code or output range, make agents see `untracked`, or hold agents back or let them type.
+- It cannot change access, shift positions or text, write input to the shell, change the page, or grow memory: a mark is at most `OSC_MAX` characters (`lib/outputLog.js`), and an input gets at most one command per line.
 
 ## The user-line rule
 
-`type_shell` is refused with `USER_TYPING` while the user has an unfinished line, so an agent's text does not land in the user's half-typed line. The check and the send happen in one synchronous step, before every step of a sequence; a later step is not refused but [left untyped](#typing-in-steps).
+`type_shell` is refused with `USER_TYPING` while the shell is at its prompt and the user has pressed a key since that prompt was shown, whichever key it was. The next [mark](protocol.md#shell-marks) of a prompt or of a command's start ends it. The check and the send happen in one synchronous step, before every step of a sequence; a later step is not refused but [left untyped](#typing-in-steps).
 
-`UserLine` (`lib/userLine.js`) counts the characters on the line from what the browser sends. It keeps the count only, never the characters, and agents see only whether a line is open. The page is told the same yes/no and [tells the user](features.md#when-your-line-blocks-agents) when their line keeps agents out.
+`CommandTracker` holds this as one yes/no (`userAtPrompt`). The page says that a key was pressed ([protocol](protocol.md#session-io--get-apisessionsidiocolsnrowsn-websocket)); nothing looks at which. It is told the same yes/no and [tells the user](features.md#when-your-line-blocks-agents) when they keep agents out.
 
-| The user sends | The line |
-|---|---|
-| Enter, Ctrl+C | closed |
-| a printable ASCII character | open, one longer |
-| Backspace, Ctrl+U | one shorter, or empty; no change when the length is unknown |
-| Ctrl+D, Z, `\`, L, S, Q, G | no change |
-| a paste (its newlines do not submit), arrows and other escape sequences, Tab, non-ASCII, any other control key, the whole key after Ctrl+V (also one that starts with Escape, such as Alt+Enter) | open, length unknown: only Enter or Ctrl+C closes it |
-| focus and mouse reports | not typing |
-
-- **No time limit:** a half line stays open when the browser closes or detaches.
-- **A returning prompt does not close it:** text typed while a command ran is not yet visible to the shell when it prints its prompt, and then appears on the new line. An agent's text would land in it.
-- **Limit:** Enter closes the line also inside an open quote or block (`for i in 1 2`, `echo "abc`). `type_shell` is then accepted, and an agent's text becomes part of the user's unfinished command.
-- **Programs:** the same rule holds inside a program, a password prompt included. After a lone key there (`y` at a prompt, `j` in `less`) agents stay blocked until Enter, Ctrl+C, or the end of the full-screen program.
-- **Leaving full screen** closes the line, unless the user pressed **two or more** keys within `TYPE_AHEAD_MS` before it: those may be type-ahead for the shell. One recent key counts as the one that quit the program (`q` in `less`).
-  - **Still blocked:** quits of several keys in that time, such as tmux's Ctrl+B `d`, or movement keys right before `q`. Enter in the shell frees it.
-  - **Accepted risk:** when a full-screen program ends by itself and the user typed exactly one character for the shell just before, that character does not block an agent.
-- The user may type into an agent's half line; from then on agents are refused until it is submitted.
+- **Enter or Ctrl+C** ends it. Inside an open quote or block only the end of the command or Ctrl+C does. After a failed `!` expansion in bash, press Enter once more.
+- **An erased line** still blocks.
+- **No time limit:** it stays when the browser closes or detaches.
+- **Not held:** inside a running program (a REPL, a password prompt, SSH, a nested shell), and in a shell that prints no marks. An agent's text can land in what the user is typing there; the access switch keeps agents out.
+- **Not held:** a half line typed while a command ran, once the next prompt shows. An agent's text lands behind it.

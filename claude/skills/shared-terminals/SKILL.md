@@ -13,7 +13,7 @@ Whenever you send the user to a shell (you opened it, they must type, you want i
 ## Handing over and back
 1. Run the command that needs them yourself, so they only answer its prompt. Type nothing after it in the same call: it would land in the prompt meant for them.
 2. Say what it asks and what to type. One-time codes and tokens are typed there too, never sent in chat.
-3. `wait_shell`. For a command that ends (`sudo`, a login tool): `command: true`; the result is still yours after they type into it. For `ssh`: see Waiting. Not `quietMs`: a shell is quiet while they think.
+3. `wait_shell`, and type nothing meanwhile: inside a program your text lands in what they are typing. For a command that ends (`sudo`, a login tool): `command: true`; the result is still yours after they type into it. For `ssh`: see Waiting. Not `quietMs`: a shell is quiet while they think.
 4. Still not done after a wait or two: end your turn and ask them to reply when done. The same wait gets the result then.
 5. Afterwards `read_shell` before typing: they may have changed directory or left a program running.
 

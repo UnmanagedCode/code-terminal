@@ -233,11 +233,11 @@ describe('TerminalPane', () => {
       await waitFor(() => expect(handlers).not.toBeNull());
       fireEvent.click(key('Up arrow'));
       expect(termInput).toHaveBeenLastCalledWith('\x1b[A');
-      expect(sendInput).toHaveBeenLastCalledWith('\x1b[A');
+      expect(sendInput).toHaveBeenLastCalledWith('\x1b[A', true);
       termModes.applicationCursorKeysMode = true;
       fireEvent.click(key('Up arrow'));
       expect(termInput).toHaveBeenLastCalledWith('\x1bOA');
-      expect(sendInput).toHaveBeenLastCalledWith('\x1bOA');
+      expect(sendInput).toHaveBeenLastCalledWith('\x1bOA', true);
     });
 
     describe('the synthetic Backspace of a bare 229 pair', () => {
@@ -266,6 +266,25 @@ describe('TerminalPane', () => {
           expect(key('Alt').getAttribute('aria-pressed')).toBe('true');
           typeInto('c');
           expect(sentBytes().at(-1)).toBe('\x1bc');
+        } finally { vi.useRealTimers(); }
+      });
+
+      // Invariant: the synthetic Backspace counts as a key the user pressed, also when a blur makes it go out.
+      test('counts as pressed, sent by its timer or by a blur', async () => {
+        await renderTouch();
+        await waitFor(() => expect(proxy()).not.toBeNull());
+        vi.useFakeTimers();
+        try {
+          for (const [event, act_] of [
+            [undefined, () => { vi.advanceTimersByTime(60); }],
+            ['blur', () => { fireEvent.blur(proxy()); }],
+          ] as const) {
+            bare();
+            sendInput.mockClear();
+            vi.stubGlobal('event', event && new Event(event)); // happy-dom has no `window.event`.
+            act(act_);
+            expect(sendInput.mock.calls).toEqual([['\x7f', true]]);
+          }
         } finally { vi.useRealTimers(); }
       });
 
@@ -347,10 +366,10 @@ describe('TerminalPane', () => {
       fireEvent.click(key('Control'));
       expect(key('Control').getAttribute('aria-pressed')).toBe('true');
       type('c');
-      expect(sendInput).toHaveBeenLastCalledWith('\x03');
+      expect(sendInput).toHaveBeenLastCalledWith('\x03', true);
       expect(key('Control').getAttribute('aria-pressed')).toBe('false');
       type('c');
-      expect(sendInput).toHaveBeenLastCalledWith('c');
+      expect(sendInput).toHaveBeenLastCalledWith('c', true);
     });
 
     test('a double-tap locks Ctrl visibly until tapped again', async () => {
@@ -371,7 +390,7 @@ describe('TerminalPane', () => {
       await renderTouch();
       fireEvent.click(key('Alt'));
       fireEvent.click(key('Escape'));
-      expect(sendInput).toHaveBeenLastCalledWith('\x1b\x1b');
+      expect(sendInput).toHaveBeenLastCalledWith('\x1b\x1b', true);
     });
 
     test('a bar tap focuses its pane', async () => {
@@ -390,7 +409,7 @@ describe('TerminalPane', () => {
       renderPane();
       await waitFor(() => expect(dataListener).not.toBeNull());
       type('c');
-      expect(sendInput).toHaveBeenLastCalledWith('c');
+      expect(sendInput).toHaveBeenLastCalledWith('c', true);
     });
 
     describe('touch input', () => {
@@ -424,10 +443,10 @@ describe('TerminalPane', () => {
         await renderTouch();
         await waitFor(() => expect(proxy()).not.toBeNull());
         typeInto(proxy()!, 'l');
-        expect(sendInput).toHaveBeenLastCalledWith('l');
+        expect(sendInput).toHaveBeenLastCalledWith('l', true);
         fireEvent.click(key('Control'));
         typeInto(proxy()!, 'c');
-        expect(sendInput).toHaveBeenLastCalledWith('\x03');
+        expect(sendInput).toHaveBeenLastCalledWith('\x03', true);
         expect(proxy()!.value).toBe('');
       });
 
@@ -455,13 +474,30 @@ describe('TerminalPane', () => {
         fireEvent.click(key('Control'));
         proxy()!.value = 'a';
         fireEvent.input(proxy()!, { inputType: 'insertCompositionText', data: 'a', isComposing: true });
-        expect(sendInput).toHaveBeenLastCalledWith('\x01');
+        expect(sendInput).toHaveBeenLastCalledWith('\x01', true);
         expect(proxy()!.value).toBe('a');
         proxy()!.value = 'ab';
         fireEvent.input(proxy()!, { inputType: 'insertCompositionText', data: 'ab', isComposing: true });
         fireEvent.compositionEnd(proxy()!, { data: 'ab' });
         expect(proxy()!.value).toBe('');
         expect(sendInput.mock.calls.map((c) => c[0]).join('')).toBe('\x01b');
+      });
+
+      // Invariant: text the touch input sends counts as the user's also when a blur makes it send.
+      test('composed text held back until a blur counts as pressed', async () => {
+        await renderTouch();
+        await waitFor(() => expect(proxy()).not.toBeNull());
+        const el = proxy()!;
+        fireEvent.compositionStart(el);
+        el.value = 'a';
+        fireEvent.input(el, { inputType: 'insertCompositionText', data: 'a', isComposing: true });
+        fireEvent.click(key('Escape'));
+        el.value = 'ab';
+        fireEvent.input(el, { inputType: 'insertCompositionText', data: 'ab', isComposing: true });
+        sendInput.mockClear();
+        vi.stubGlobal('event', new Event('blur')); // happy-dom has no `window.event`.
+        fireEvent.blur(el);
+        expect(sendInput.mock.calls).toEqual([['b', true]]);
       });
 
       test('after a bar Ctrl+l the field is empty: no phantom character, and an insert at caret 0 stays clean', async () => {
@@ -588,8 +624,8 @@ describe('TerminalPane', () => {
       expect(screen.getByRole('region', { name: 'Shell: npm run dev' })).toBeTruthy();
     });
 
-    // Invariant: every line gets the whole delay, also one opened after a line that brought the hint.
-    test('after a hint that has gone, a new line waits the full delay again', async () => {
+    // Invariant: every hold gets the whole delay, also one that starts after a hold that brought the hint.
+    test('after a hint that has gone, a new hold waits the full delay again', async () => {
       await attach(AGENT, 'type');
       vi.useFakeTimers();
       try {
@@ -606,7 +642,7 @@ describe('TerminalPane', () => {
       } finally { vi.useRealTimers(); }
     });
 
-    // Invariant: the hint is for a line that has kept agents out for a while: at `type` only, after the delay, gone at once.
+    // Invariant: the hint is for typing that has kept agents out for a while: at `type` only, after the delay, gone at once.
     test('the hint and the switch\'s waiting name come only after the delay, go at once, and leave the mark', async () => {
       await attach(AGENT, 'type');
       vi.useFakeTimers();
@@ -621,14 +657,14 @@ describe('TerminalPane', () => {
         wait(1);
         expect(hint()).toBeTruthy();
         expect(mark()).toBeTruthy();
-        expect(access()?.getAttribute('aria-label')).toBe('Agent access: Agents can type, waiting for your unfinished line');
+        expect(access()?.getAttribute('aria-label')).toBe('Agent access: Agents can type, agents wait until you press Enter or Ctrl+C');
         line(false);
         expect(hint()).toBeNull();
         expect(access()?.getAttribute('aria-label')).toBe('Agent access: Agents can type');
       } finally { vi.useRealTimers(); }
     });
 
-    test.each(['private', 'read'] as const)('at %s an open line never brings the hint', async (level) => {
+    test.each(['private', 'read'] as const)('at %s typing at the prompt never brings the hint', async (level) => {
       await attach(USER, level);
       vi.useFakeTimers();
       try {

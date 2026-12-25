@@ -137,7 +137,7 @@ The manifest's `menuItems` (`Open terminal`, scopes `project` and `worktree`, pa
 | binary | the serialized screen and scrollback (in chunks), then live output |
 | text `{type: 'state', state}` | the session's state changed (exit, failure, end) |
 | text `{type: 'access', access}` | the shell's access level changed |
-| text `{type: 'userLine', open}` | the user's [unfinished line](agent-shells.md#the-user-line-rule) opened or closed: `open` is a boolean and all it tells; at most one per browser message. `hello`'s `userLine` is the value at attach |
+| text `{type: 'userLine', open}` | the user's typing [starts or stops](agent-shells.md#the-user-line-rule) keeping agents out: `open` is a boolean and all it tells. `hello`'s `userLine` is the value at attach |
 | text `{type: 'detached'}` | another client attached |
 
 **Browser → backend**
@@ -147,6 +147,7 @@ The manifest's `menuItems` (`Open terminal`, scopes `project` and `worktree`, pa
 | binary | input bytes; split into messages of at most `UPSTREAM_MAX_MESSAGE_BYTES` before cc; dropped once the session is not running |
 | text `{type: 'resize', cols, rows}` | exactly these keys, integers in `1..PTY_DIM_MAX`; resizes mirror and program |
 | text `{type: 'colors', foreground, background, cursor}` | exactly these keys, each `#rrggbb` or `#rrggbbaa`; the colours the backend reports to programs. The page sends it first on every connect and on every theme change |
+| text `{type: 'key'}` | the user pressed a key or pasted; the bytes follow as binary. Not sent for mouse and focus reports |
 | any other text | dropped and logged, never forwarded (an invalid resize would make cc kill the program) |
 
 | Close code | Meaning |

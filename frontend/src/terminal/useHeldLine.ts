@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 
-// How long a line keeps agents out before the page says so: ordinary typing never does.
+// How long the user's typing keeps agents out before the page says so: ordinary typing ends sooner.
 export const HELD_HINT_DELAY_MS = 5000;
 
 // True once `blocked` has held for HELD_HINT_DELAY_MS; false at once when it ends.

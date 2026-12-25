@@ -92,7 +92,7 @@ test('opened by keyboard, closing returns focus to the switch', async () => {
 // Invariant: where the header has no room for the hint, its text is in the menu, and its fact in the name.
 test('while the user\'s line keeps agents out, the name says so and the menu tells what to press', () => {
   render(<Pane level="type" held />);
-  expect(button().getAttribute('aria-label')).toContain('waiting for your unfinished line');
+  expect(button().getAttribute('aria-label')).toContain('agents wait until you press Enter or Ctrl+C');
   fireEvent.click(button());
   expect(screen.getByRole('menu').textContent).toContain('press Enter or Ctrl+C');
 });

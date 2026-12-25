@@ -205,55 +205,83 @@ for (const name of Object.keys(SHELLS)) {
         assert.deepEqual([reason, untracked, commands.map((c) => c[0])], ['untracked', 'user-typed', [130]]);
       }, slow);
 
+      // Invariant: a key pressed just before a prompt leaves the agent's next result uncertain, for SETTLE_MS after that prompt.
       it(`right after a command of the user's an agent is not tracked, and later it is${how}`, async (s) => {
         const at = s.user('echo users; (exit 8)\r');
+        await s.prompt(at);
+        assert.equal(s.session.userTyping, false);
         assert.deepEqual(await s.wait(s.agent('echo mine\r')), ['untracked', 'user-typed', []]);
         await s.shows('\nmine\n', at);
         await s.prompt(at);
-        s.skip(SETTLE_MS);
+        s.skip(SETTLE_MS + 1); // The clock counts in fractions, so the sum can fall just short.
         assert.deepEqual(await s.wait(s.agent('echo mine2\r')), one(0, 'mine2\n'));
-      }, slow);
+      }, { ...slow, still: true });
     }
 
-    // Invariant: each input of the user's reaches both the page, as a change of the
-    // unfinished line, and the tracker; what an agent types changes no line and is still answered.
-    it('the page hears the user\'s line open and close, and an agent\'s command after it is its own', async (s) => {
-      const heard = () => s.page.textOut().flatMap((m) => (m.type === 'hello' || m.type === 'userLine' ? [m.userLine ?? m.open] : []));
-      await until(() => heard().length > 0, 10_000, 'hello');
-      assert.deepEqual(heard(), [false]);
-      const at = s.user('echo us');
-      assert.deepEqual(heard(), [false, true]);
-      s.user('ers; (exit 8)');
-      assert.deepEqual(heard(), [false, true]);
-      s.user('\r');
-      assert.deepEqual(heard(), [false, true, false]);
-      assert.deepEqual(await s.wait(s.agent('echo soon\r')), ['untracked', 'user-typed', []]);
-      await s.shows('\nusers\n', at);
-      await s.shows('\nsoon\n', at);
+    // What the page was told, from its hello on: whether the user's typing keeps agents out.
+    const heard = (s) => s.page.textOut().flatMap((m) => (m.type === 'hello' || m.type === 'userLine' ? [m.userLine ?? m.open] : []));
+
+    // Invariant: whichever key was pressed at the prompt, agents are held without a gap until Enter or Ctrl+C brings the next mark.
+    it('any key at the prompt holds agents until Enter or Ctrl+C', async (s) => {
+      await until(() => heard(s).length > 0, 10_000, 'hello');
+      for (const [what, keys] of [['a letter', ['x']], ['a letter, erased', ['x', '\x7f']], ['an arrow', ['\x1b[A']], ['Ctrl+L', ['\x0c']], ['a paste', ['\x1b[200~true\x1b[201~']]]) {
+        for (const end of ['\r', '\x03']) {
+          const told = heard(s).length;
+          for (const key of keys) {
+            const printed = s.raw.length;
+            s.user(key);
+            await until(() => s.raw.length > printed, 10_000, `the shell to react to ${what}`);
+          }
+          assert.equal(s.session.userTyping, true, what);
+          const before = s.raw.length;
+          s.user(end);
+          await until(() => /;P;\d+;\d\x07[^]*PR> /.test(s.raw.slice(before)), 10_000, `the prompt after ${what}`);
+          assert.equal(s.session.userTyping, false, what);
+          assert.deepEqual(heard(s).slice(told), [true, false], what);
+        }
+      }
+    });
+
+    // Invariant: Enter alone frees nothing when the shell prints no mark, however long ago it was; Ctrl+C there does.
+    it('inside a quote or block the user left open agents stay held, and Ctrl+C frees them', async (s) => {
+      for (const line of ['echo "abc', 'for i in 1 2']) {
+        const at = s.user(`${line}\r`);
+        await s.shows(`${line}\n`, at);
+        s.skip(3_600_000);
+        assert.equal(s.session.userTyping, true, line);
+        const ended = s.user('\x03');
+        await s.prompt(ended);
+        assert.equal(s.session.userTyping, false, line);
+      }
+    });
+
+    // Invariant: keys pressed inside a program hold nobody back, during it or after.
+    it('keys pressed inside a program the user started do not hold agents', async (s) => {
+      const at = s.user("sh -c 'echo on; read x; read y'\r");
+      await s.shows('\non\n', at);
+      const told = heard(s).length;
+      s.user('y');
+      assert.equal(s.session.userTyping, false);
+      s.agent('\r');
+      s.user('z\r');
       await s.prompt(at);
+      assert.equal(s.session.userTyping, false);
+      assert.deepEqual(heard(s).slice(told), []);
+    });
+
+    // Invariant: the page hears the hold start and end once each, the end by the shell's mark; what an agent types changes neither.
+    it('the page hears the hold start and end once each, and an agent\'s command after it is its own', async (s) => {
+      await until(() => heard(s).length > 0, 10_000, 'hello');
+      const at = s.user('echo us');
+      s.user('ers; (exit 8)');
+      s.user('\r');
+      assert.deepEqual(heard(s), [false, true]);
+      await s.shows('\nusers\n', at);
+      await s.prompt(at);
+      assert.deepEqual(heard(s), [false, true, false]);
       s.skip(SETTLE_MS);
       assert.deepEqual(await s.wait(s.agent('echo mine; (exit 3)\r')), one(3, 'mine\n'));
-      assert.deepEqual(heard(), [false, true, false]);
-    });
-
-    it('inside a block the user left open an agent is not tracked, however long ago', async (s) => {
-      const at = s.user('for i in 1 2\r');
-      await s.shows('for i in 1 2\n', at);
-      s.skip(3_600_000);
-      assert.deepEqual(await s.wait(s.agent('do echo $i; done\r')), ['untracked', 'user-typed', []]);
-      await s.shows('\n2\n', at);
-    });
-
-    it('a user\'s unfinished line typed ahead of a prompt keeps an agent untracked', async (s) => {
-      const at = s.user('echo on; sleep .3\r');
-      await s.shows('\non\n', at);
-      s.user('echo "users\r');
-      await s.shows('users\n', at);
-      await s.shows('PR> ', at + 20);
-      s.skip(3_600_000);
-      const [reason, untracked, commands] = await s.wait(s.agent('"\r'));
-      assert.deepEqual([reason, commands], ['untracked', []]);
-      assert.match(untracked, /^(user-typed|other-input)$/);
+      assert.deepEqual(heard(s), [false, true, false]);
     });
   });
 }

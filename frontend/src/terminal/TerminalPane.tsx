@@ -14,6 +14,7 @@ import { moment } from '../moment';
 import { AccessSwitch, accessLabel } from './AccessSwitch';
 import { ExtraKeys } from './ExtraKeysBar';
 import { keySequence, Modifiers, type ExtraKeyId } from './extraKeys';
+import { watchKeyPresses } from './keyPresses';
 import { attachClipboardKeys } from './keys';
 import { activateLink, linkTip, type LinkTip } from './links';
 import { PaneHeader } from './PaneHeader';
@@ -79,7 +80,7 @@ export function TerminalPane({ checkout, pane, listed, listedAt, focused, onFocu
   const [state, setState] = useState<ConnState>({ kind: 'connecting' });
   const [title, setTitle] = useState('');
   // What the socket said: the shell's origin, its access level and the `moment` it was heard,
-  // and whether the user has an unfinished line.
+  // and whether the user has typed at its prompt.
   const [shell, setShell] = useState<ShellOrigin | null>(null);
   const [heard, setHeard] = useState<Learned | null>(null);
   // The newest level known, for what outlives a render.
@@ -126,20 +127,22 @@ export function TerminalPane({ checkout, pane, listed, listedAt, focused, onFocu
       return { cols: t.cols, rows: t.rows };
     };
     silenceQueryReplies(t);
+    const pressed = watchKeyPresses(t);
     t.onData((d) => {
       // A pending bare-Backspace DEL goes out first, so it lands before these bytes.
       touchInput.current?.flush();
-      if (touchInput.current?.sendingBare) {
+      if (touchInput.current?.sending === 'bare') {
         // The synthetic DEL is not a keystroke: no modifier applies to it, and an armed one stays armed.
-        conn.current?.sendInput(d);
+        conn.current?.sendInput(d, true);
         return;
       }
       const out = mods.apply(d);
       // A modifier changed the bytes, so the touch field no longer matches the shell line.
       if (out !== d) touchInput.current?.clear();
-      conn.current?.sendInput(out);
+      conn.current?.sendInput(out, !!touchInput.current?.sending || pressed());
     });
-    t.onBinary((d) => conn.current?.sendInput(Uint8Array.from(d, (c) => c.charCodeAt(0))));
+    // Only mouse reports in the old encoding come here.
+    t.onBinary((d) => conn.current?.sendInput(Uint8Array.from(d, (c) => c.charCodeAt(0)), false));
     t.onTitleChange((s) => setTitle(clampTitle(s)));
     void fontsReady().then(() => {
       if (disposed || !host.current) return;
