@@ -416,6 +416,89 @@ test('an input without Enter is no record, and of two at one position the latest
   assert.deepEqual(s.status(s.tracker.recordAt(s.log.end)), untracked('other-input'));
 });
 
+// Invariant: a prompt with no input waiting ends the doubt about everything agents sent before it, whatever it was.
+test('commands typed right after an agent quit a program are tracked', () => {
+  for (const keys of [[':qa!\r'], ['\r'], ['\x1b[B\r'], ['\x18', 'y', '\r'], ['\x03'], ['a\rb\rc\r']]) {
+    const s = setup().ready();
+    s.agent('vim\r');
+    s.mark('C');
+    s.wait(60_000);
+    for (const k of keys) s.tracker.agentInput(s.log.end, k);
+    s.prompt();
+    for (const status of [3, 4]) {
+      const r = s.agent('make\r');
+      s.run('out\n', status);
+      assert.deepEqual(s.status(r), [true, null, [[status, 'out\n']]], JSON.stringify(keys));
+    }
+  }
+});
+
+// Invariant: input the prompt mark reports as waiting is not the next command, which is refused until a prompt has none.
+test('while a line an agent typed ahead is waiting, the next command is not tracked', () => {
+  const s = setup().ready();
+  s.agent('sleep 9\r');
+  s.mark('C');
+  s.agent('(exit 5)\r');
+  s.prompt(0, 1);
+  const refused = s.agent('make\r');
+  s.run('ahead\n', 5, 1);
+  s.run('out\n', 3);
+  assert.deepEqual(s.status(refused), untracked('other-input'));
+  const r = s.agent('ls\r');
+  s.run('out\n', 4);
+  assert.deepEqual(s.status(r), [true, null, [[4, 'out\n']]]);
+});
+
+// Invariant: for input sent at a prompt the next prompt with nothing waiting ends the doubt, and without one SETTLE_MS does.
+test('a Ctrl+C or a refused command at a prompt is in doubt until the next prompt', () => {
+  for (const [what, send] of [['Ctrl+C', (s) => s.tracker.agentInput(s.log.end, '\x03')], ['a refused command', (s) => { s.agent('a\r'); assert.deepEqual(s.status(s.agent('b\r')), untracked('other-input')); }]]) {
+    const s = setup().ready();
+    send(s);
+    s.print('\n');
+    s.prompt();
+    assert.deepEqual(s.status(s.agent('make\r')), PENDING, what);
+
+    const none = setup().ready();
+    send(none);
+    none.wait(SETTLE_MS - 1);
+    assert.deepEqual(none.status(none.agent('make\r')), untracked('other-input'), what);
+    none.wait(SETTLE_MS);
+    assert.deepEqual(none.status(none.agent('make\r')), PENDING, `${what}, with no prompt after it`);
+  }
+});
+
+// Invariant: before the first prompt only an agent's first input is tracked, and only while nothing else was sent.
+test('before the first prompt, a command after other input of an agent is not tracked', () => {
+  const s = setup();
+  const first = s.agent('a\r');
+  assert.deepEqual(s.status(first), PENDING);
+  const second = s.agent('b\r');
+  const third = s.agent('c\r');
+  for (const r of [first, second, third]) assert.deepEqual(s.status(r), untracked('other-input'));
+
+  const t = setup();
+  t.tracker.agentInput(t.log.end, '\x03');
+  assert.deepEqual(t.status(t.agent('a\r')), untracked('other-input'));
+});
+
+// Invariant: agents' input neither hides nor ends the doubt about the user's.
+test('a prompt that ends the doubt about an agent\'s input leaves that about the user\'s', () => {
+  const s = setup().ready();
+  s.agent('vim\r');
+  s.mark('C');
+  s.wait(60_000);
+  s.user(KEY);
+  s.agent(':qa!\r');
+  s.prompt();
+  s.wait(SETTLE_MS - 1);
+  assert.deepEqual(s.status(s.agent('make\r')), untracked('user-typed'));
+
+  const early = setup();
+  early.user(KEY);
+  early.agent('a\r');
+  assert.deepEqual(early.status(early.agent('b\r')), untracked('user-typed'), 'before the first prompt');
+});
+
 // A pseudo-random sequence, the same on every run.
 function random(seed) {
   let a = seed;
@@ -497,7 +580,8 @@ function play(seed, { floods = false } = {}) {
   const line = (who) => ({ who, kind: floods ? pick('run', 'quote') : pick('run', 'run', 'run', 'quote', 'empty', 'read'), ms: pick(0, 5, 300, 4000) });
 
   const records = [];
-  at(pick(0, 50, 3000), prompt);
+  // An early Ctrl+C has shown the first prompt already.
+  at(pick(0, 50, 3000), () => { if (nth === 0) prompt(); });
   let t = 0;
   for (let i = 0; i < 14; i++) {
     t += pick(0, 1, 30, 200, 1000, 2100, 2100, 6000);

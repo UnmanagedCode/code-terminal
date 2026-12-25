@@ -191,13 +191,14 @@ A shell's output is also kept as plain text (`lib/outputLog.js`), addressed by *
 | `unsupported` | another login shell, or one too old; also no first prompt within `FIRST_PROMPT_MS`, which holds for the moment only |
 | `program-running` | something runs at the time of typing: a program, SSH, a REPL, a nested shell |
 | `user-typed` | the user pressed a key less than `SETTLE_MS` before the agent typed, or before the prompt now showing appeared and that is less than `SETTLE_MS` ago; or submitted a line nothing answered yet (with no time limit: they may be inside a block); or typed before the agent's input finished |
-| `other-input` | the same for input of an agent; or input was already waiting at the prompt |
+| `other-input` | the shell showed its prompt with input already waiting; or, since that prompt, an agent sent input that has no result yet, less than `SETTLE_MS` ago; or another agent input came before the command started |
 | `not-started` | the line is at the prompt for `NOT_STARTED_MS`: an open quote or block, or a failed `!` expansion in bash |
 | `full-screen` | the command runs and shows a full-screen program |
 
 - `not-started`, `full-screen` and a late first prompt hold for the moment only: a later wait with the same `since` can still get the result.
 - Input that arrives while the agent's command runs does not take that command away, only the lines after it.
-- An agent's own Ctrl+C does not take its running command away either, but it counts as other input for the **next** one: a line typed less than `SETTLE_MS` after the Ctrl+C, or after the prompt that follows it, is `other-input`. When the program ignores the Ctrl+C and still runs, the line goes to it and is `program-running`.
+- **The prompt ends an agent's earlier input:** once the shell shows a prompt with no input waiting, whatever agents sent before it no longer matters, so a command typed right after a program was quit has its result. Agent input that is still on its way to the shell when that prompt is printed can be taken for the next command.
+- An agent's own Ctrl+C does not take its running command away either. When the program ignores the Ctrl+C and still runs, a line typed after it goes to the program and is `program-running`.
 - **An Enter that crosses a prompt:** when the user's Enter came less than `SETTLE_MS` before a prompt and may not be answered, a line break in the output after that prompt counts as their unfinished line, and agents get `user-typed` until the next command. A prompt of several lines looks the same, so there one agent input goes untracked.
 - After a multi-line input whose lines were one command, the wait ends `SPLIT_GRACE_MS` after the prompt.
 
