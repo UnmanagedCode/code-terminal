@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { api, toolHarness } from './helpers.mjs';
+import { api, callTool, toolHarness, until } from './helpers.mjs';
 
 const withTools = (fn) => async () => {
   const h = await toolHarness();
@@ -8,7 +8,7 @@ const withTools = (fn) => async () => {
 };
 const ids = async (h, session) => (await h.use(session, 'list_shells')).shells.map((s) => s.shell).sort();
 // Every tool that names a shell, with arguments that would work.
-const ON_SHELL = { read_shell: {}, wait_shell: { timeoutMs: 1 }, type_shell: { text: 'x' }, close_shell: {} };
+const ON_SHELL = { read_shell: {}, wait_shell: { timeoutMs: 1 }, type_shell: { text: 'x', quietMs: 100 }, close_shell: {} };
 const codes = async (h, session, shell) => Object.fromEntries(await Promise.all(Object.entries(ON_SHELL).map(async ([tool, args]) => [tool, (await h.use(session, tool, { shell, ...args })).code ?? 'ok'])));
 const all = (code) => ({ read_shell: code, wait_shell: code, type_shell: code, close_shell: code });
 
@@ -69,6 +69,27 @@ test('lowering access applies to the next call, also on an agent\'s own shell', 
   assert.deepEqual(await codes(h, 'main', s.shell), all('SHELL_PRIVATE'));
 }));
 
+test('a shell made private while a call types or waits gives the refusal and none of its text', withTools(async (h) => {
+  for (const [tool, args, count] of [
+    ['type_shell', { steps: [{ text: 'a', quietMs: 5000 }, { text: 'b' }] }, '1 of 2 steps'], ['type_shell', { text: 'a', quietMs: 5000 }, '1 of 1 steps'], ['wait_shell', { quietMs: 5000 }, ''],
+  ]) {
+    for (const format of ['json', 'text']) {
+      const s = await h.openAs('main');
+      const call = callTool(h.plugin.port, 'main', tool, { shell: s.shell, ...args }, { format });
+      if (tool === 'type_shell') await until(() => h.typed(s.term) === 'a', 2000, 'the first step');
+      await h.print(s, 'secret text');
+      await h.setAccess(s.shell, 'private');
+      const r = await call;
+      assert.equal(r.code, 'SHELL_PRIVATE');
+      assert.ok(r.error.includes(count), r.error);
+      assert.doesNotMatch(JSON.stringify(r), /secret/);
+      assert.equal(h.typed(s.term), tool === 'type_shell' ? 'a' : '');
+      await h.setAccess(s.shell, 'type');
+      await h.use('main', 'close_shell', { shell: s.shell });
+    }
+  }
+}));
+
 test('no tool changes an access level', withTools(async (h) => {
   const s = await h.openAsUser('alpha', null, 'read');
   const own = await h.openAs('main');
@@ -117,9 +138,9 @@ test('plan mode allows exactly list, read and wait, and is asked again on every 
   assert.equal(h.typed(s.term), '');
   const row = h.fake.instances.find((r) => r.sessionId === 'planner');
   row.mode = 'acceptEdits';
-  assert.equal((await h.use('planner', 'type_shell', { shell: s.shell, text: 'x' })).code, undefined);
+  assert.equal((await h.use('planner', 'type_shell', { shell: s.shell, text: 'x', quietMs: 100 })).code, undefined);
   row.mode = 'plan';
-  assert.equal((await h.use('planner', 'type_shell', { shell: s.shell, text: 'x' })).code, 'PLAN_MODE');
+  assert.equal((await h.use('planner', 'type_shell', { shell: s.shell, text: 'x', quietMs: 100 })).code, 'PLAN_MODE');
 }));
 
 test('open_shell opens in the caller\'s checkout; only a conductor may name another, and must name one', withTools(async (h) => {

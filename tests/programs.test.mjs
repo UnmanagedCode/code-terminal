@@ -1,0 +1,80 @@
+// The shell tools on real programs, on a pty: what one call types, and what it gives back.
+import { describe, test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { SHELLS, openTools, skipWithout, which } from './realShells.mjs';
+
+for (const name of Object.keys(SHELLS)) {
+  const it = (what, fn, { skip = false } = {}) => test(`${name}: ${what}`, { skip }, async () => {
+    const s = await openTools(name);
+    try { await fn(s); } finally { s.close(); }
+  });
+  const needs = (bin) => ({ skip: which(bin) ? false : `${bin} is not on PATH` });
+
+  describe(name, { skip: skipWithout(name), concurrency: 6, timeout: 60_000 }, () => {
+    it('a finished command gives its exit code and output, at once', async (s) => {
+      const r = await s.use('type_shell', { text: 'echo out; (exit 7)\n', quietMs: 30_000 });
+      assert.deepEqual([r.reason, r.commands, r.running, r.view], ['command', [{ exitCode: 7, output: 'out\n' }], false, 'output']);
+      assert.ok(r.text.includes('echo out'), 'the output holds the echo of the line too');
+    });
+
+    it('a command that outlasts the silence is running, and wait_shell from the returned since gets its result', async (s) => {
+      const r = await s.use('type_shell', { text: 'read -r x; (exit 4)\n', quietMs: 100 });
+      assert.deepEqual([r.reason, r.running, r.commands], ['quiet', true, []]);
+      const wait = s.use('wait_shell', { command: true, since: r.since });
+      s.agent('\r');
+      const end = await wait;
+      assert.deepEqual([end.reason, end.commands.map((c) => c.exitCode)], ['command', [4]]);
+    });
+
+    it('a program started and answered in one call is reached by the returned since', async (s) => {
+      const r = await s.use('type_shell', { steps: [{ text: 'read -r x; read -r y; echo "got $x"; (exit 5)\n' }, { text: 'yes\n', quietMs: 100 }] });
+      assert.deepEqual([r.sent, r.running], [2, true]);
+      const wait = s.use('wait_shell', { command: true, since: r.since });
+      s.agent('\r');
+      const end = await wait;
+      assert.deepEqual([end.reason, end.commands.map((c) => c.exitCode)], ['command', [5]]);
+      assert.match(end.commands[0].output, /got yes\n$/);
+    });
+
+    it('a shell that ends in the middle of the steps stops the rest', async (s) => {
+      const r = await s.use('type_shell', { steps: [{ text: 'echo a\n' }, { text: 'exit 3\n', quietMs: 5000 }, { text: 'echo never\n' }] });
+      assert.deepEqual([r.reason, r.sent, r.unsent, r.state.code], ['exit', 2, 1, 3]);
+      assert.deepEqual(r.commands, [{ exitCode: 0, output: 'a\n' }]);
+    });
+
+    it('a full-screen program gives its screen', async (s) => {
+      const r = await s.use('type_shell', { text: "printf '\\033[?1049hon screen'; read x; printf '\\033[?1049l'\n" });
+      assert.deepEqual([r.view, r.fullScreen, r.running, r.text.trim()], ['screen', true, false, 'on screen']);
+      const end = await s.use('type_shell', { keys: ['Enter'] });
+      assert.deepEqual([end.reason, end.fullScreen], ['quiet', false]);
+      assert.deepEqual((await s.use('wait_shell', { command: true, since: r.since })).commands.map((c) => c.exitCode), [0]);
+    });
+
+    it('more finds a pattern when / and the pattern are two steps', async (s) => {
+      fs.writeFileSync(path.join(s.home, 'log'), Array.from({ length: 300 }, (_, i) => `line ${i}${i === 200 ? ' NEEDLE' : ''}\n`).join(''));
+      const r = await s.use('type_shell', { steps: [{ text: 'more log\n' }, { text: '/' }, { text: 'NEEDLE\n' }] });
+      assert.match(r.text, /line 200 NEEDLE\n/);
+      assert.match(r.text, /--More--/);
+    }, needs('more'));
+
+    it('vim takes Escape and a following O as two keys when they are two steps, and one call edits and saves', async (s) => {
+      const file = path.join(s.home, 'notes.md');
+      fs.writeFileSync(file, 'first\nlast\n');
+      const r = await s.use('type_shell', { steps: [
+        { text: 'vim notes.md\n', quietMs: 500 }, { text: 'GA!', keys: ['Escape'] }, { text: 'OAbove', keys: ['Escape'] }, { text: ':wq\n' },
+      ] });
+      assert.equal(fs.readFileSync(file, 'utf8'), 'first\nAbove\nlast!\n', r.text);
+      assert.deepEqual([r.view, r.fullScreen, r.commands.map((c) => c.exitCode)], ['screen', false, [0]]);
+    }, needs('vim'));
+
+    it('top, which never goes full-screen, gives its screen', async (s) => {
+      const r = await s.use('type_shell', { text: 'top\n' });
+      assert.deepEqual([r.view, r.fullScreen, r.running], ['screen', false, true]);
+      assert.match(r.text, /^top - /m);
+      assert.match(r.text, /PID/);
+      await s.use('type_shell', { text: 'q' });
+    }, needs('top'));
+  });
+}

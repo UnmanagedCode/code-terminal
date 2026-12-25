@@ -11,13 +11,14 @@ import { fileURLToPath } from 'node:url';
 import { Session } from '../lib/session.js';
 import { buildSpec } from '../lib/shellLaunch.js';
 import { waitForShell } from '../lib/shellWait.js';
+import { createTools } from '../lib/tools.js';
 import { StubSocket, quietLog, tmpDir, until } from './helpers.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SHELL_DIR = path.join(here, '..', 'shell');
 const BRIDGE = path.join(here, 'fixtures', 'ptyBridge.py');
 
-const which = (bin) => { try { return execFileSync('sh', ['-c', `command -v ${bin}`], { encoding: 'utf8' }).trim(); } catch { return ''; } };
+export const which = (bin) => { try { return execFileSync('sh', ['-c', `command -v ${bin}`], { encoding: 'utf8' }).trim(); } catch { return ''; } };
 
 const onlyDir = (dir) => path.join(dir, fs.readdirSync(dir)[0]);
 
@@ -121,6 +122,13 @@ export async function openShell(name, { home = makeHome(name, promptRc(name)), s
   upstream.on('message', (data, isBinary) => { if (isBinary) s.raw += data.toString('utf8'); });
   if (ready) await s.prompt();
   return s;
+}
+
+// The tools on such a shell: `use(tool, args)` calls one, on its shell.
+export async function openTools(name, opts) {
+  const s = await openShell(name, opts);
+  const tools = createTools({ manager: { get: () => s.session }, callers: async () => ({ conductor: true, planMode: false }) });
+  return { ...s, use: (tool, args) => tools.call(tool, { shell: 's', ...args }, 'main') };
 }
 
 // The same with a delay each way.

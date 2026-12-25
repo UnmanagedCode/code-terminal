@@ -8,31 +8,7 @@ import { createSessionManager } from '../lib/sessionManager.js';
 import { buildSpec } from '../lib/shellLaunch.js';
 import { waitForShell } from '../lib/shellWait.js';
 import { createTools } from '../lib/tools.js';
-import { StubSocket, callTool, quietLog, toolHarness, until } from './helpers.mjs';
-
-// A clock whose timers fire only when the test advances it.
-function fakeClock() {
-  let t = 0;
-  const timers = new Map();
-  let id = 0;
-  return {
-    now: () => t,
-    setTimeout: (fn, ms) => { timers.set(++id, { fn, at: t + ms }); return id; },
-    clearTimeout: (k) => timers.delete(k),
-    pending: () => timers.size,
-    advance(ms) {
-      const end = t + ms;
-      for (;;) {
-        const due = [...timers].filter(([, x]) => x.at <= end).sort((a, b) => a[1].at - b[1].at)[0];
-        if (!due) break;
-        timers.delete(due[0]);
-        t = due[1].at;
-        due[1].fn();
-      }
-      t = end;
-    },
-  };
-}
+import { StubSocket, callTool, fakeClock, quietLog, toolHarness, turns, until } from './helpers.mjs';
 
 function setup({ reportsCommands = false } = {}) {
   const upstream = new StubSocket();
@@ -61,7 +37,7 @@ test('text: the earliest of the wanted texts ends the wait, with its line and po
   const r = await w.done;
   assert.deepEqual(r, {
     reason: 'text', match: { text: 'READY', line: 'server READY on 80', position: 11, beforeCall: false },
-    commands: [], untracked: null, output: 'server READY on 80\nlater', position: 28, missed: false,
+    commands: [], untracked: null, missed: false,
   });
   assert.deepEqual([clock.pending(), listeners()], [0, 0]);
 });
@@ -180,7 +156,7 @@ test('command: the finished command ends the wait with its exit code and output,
   print(PROMPT(2));
   const r = await w.done;
   assert.deepEqual(ended(r), ['command', null, [{ exitCode: 2, output: 'built\n' }]]);
-  assert.deepEqual([r.match, r.output], [null, 'make\nbuilt\n$ ']);
+  assert.equal(r.match, null);
   assert.deepEqual(ended(await waitFor().done), ended(r));
   assert.deepEqual([clock.pending(), listeners()], [0, 0]);
 });
@@ -197,7 +173,7 @@ test('missed tells that part of a command\'s output was discarded, also the part
   const since = s.session.type(Buffer.from('\r'));
   s.print(`\r\n${PROMPT()}`);
   const empty = await s.wait({ typed: s.session.commands.recordAt(since), since }).done;
-  assert.deepEqual([empty.commands[0].exitCode, empty.output, empty.missed], [null, '\n$ ', true]);
+  assert.deepEqual([empty.commands[0].exitCode, empty.missed], [null, true]);
 
   const whole = typedInto('x\r');
   whole.print(`${MARK('C')}out${PROMPT()}`);
@@ -338,7 +314,6 @@ function toolWait({ session, clock }, args, lookup = () => {}) {
   w.done = createTools({ manager: { get: () => session }, callers, clock }).call('wait_shell', { shell: 'id-1', ...args }, 'main').finally(() => { w.settled = true; });
   return w;
 }
-const turns = () => new Promise((r) => setTimeout(r, 5));
 
 test('quiet time runs during the caller lookup, from the call or the last output in it', async () => {
   const silent = setup();
@@ -352,9 +327,9 @@ test('quiet time runs during the caller lookup, from the call or the last output
     printing.print('x');
     printing.clock.advance(50);
   });
-  await turns();
+  await turns(printing.session);
   printing.clock.advance(149);
-  await turns();
+  await turns(printing.session);
   assert.equal(w.settled, false);
   printing.clock.advance(1);
   assert.deepEqual([(await w.done).reason, printing.clock.now()], ['quiet', 300]);
@@ -365,9 +340,9 @@ test('quiet time never starts before the call', async () => {
   t.print('old');
   t.clock.advance(5000);
   const w = toolWait(t, { quietMs: 200 });
-  await turns();
+  await turns(t.session);
   t.clock.advance(199);
-  await turns();
+  await turns(t.session);
   assert.equal(w.settled, false);
   t.clock.advance(1);
   assert.equal((await w.done).reason, 'quiet');
@@ -378,7 +353,7 @@ test('alreadyOnScreen describes the screen at the call, not output that came jus
   before.print('READY');
   const seen = toolWait(before, { text: ['READY'], timeoutMs: 10 });
   before.print('\x1b[2J');
-  await turns();
+  await turns(before.session);
   before.clock.advance(10);
   const r = await seen.done;
   assert.deepEqual([r.reason, r.alreadyOnScreen], ['timeout', true]);
@@ -399,10 +374,10 @@ test('a running wait_shell ends when an agent\'s new input takes its record away
   s.print(PROMPT());
   const since = s.session.type(Buffer.from('a\r'));
   const w = toolWait(s, { command: true, since, timeoutMs: 60_000 });
-  await turns();
+  await turns(s.session);
   assert.equal(w.settled, false);
   s.session.type(Buffer.from('b\r'));
-  await turns();
+  await turns(s.session);
   assert.equal(w.settled, true);
   assert.deepEqual([ended(await w.done), s.clock.now()], [['untracked', 'other-input', []], 0]);
 });
@@ -427,19 +402,23 @@ async function opened(shell) {
 test('a bash or zsh the manager opened tracks input typed before its first prompt', async () => {
   for (const shell of ['/bin/bash', '/usr/bin/zsh']) {
     const s = await opened(shell);
-    const { position } = await s.use('type_shell', { text: 'early\n' });
+    const typed = s.use('type_shell', { text: 'early\n' });
+    await turns(s.session);
     s.print(`${PROMPT(0, 1)}${MARK('C')}out${PROMPT(6)}`);
-    assert.deepEqual(ended(await s.use('wait_shell', { command: true, since: position })), ['command', null, [{ exitCode: 6, output: 'out' }]], shell);
+    const finished = ['command', null, [{ exitCode: 6, output: 'out' }]];
+    const r = await typed;
+    assert.deepEqual(ended(r), finished, shell);
+    assert.deepEqual(ended(await s.use('wait_shell', { command: true, since: r.since })), finished, shell);
     s.session.kill();
   }
 });
 
 test('another login shell is unsupported without any time passing', async () => {
   const s = await opened('/usr/bin/fish');
-  const { position } = await s.use('type_shell', { text: 'x\n' });
+  const since = s.session.type(Buffer.from('x\r'));
   const w = { result: null };
-  void s.use('wait_shell', { command: true, since: position, timeoutMs: 60_000 }).then((r) => { w.result = r; });
-  await turns();
+  void s.use('wait_shell', { command: true, since, timeoutMs: 60_000 }).then((r) => { w.result = r; });
+  await turns(s.session);
   assert.ok(w.result, 'the wait goes on while the clock stands still');
   assert.deepEqual([ended(w.result), s.clock.timers], [['untracked', 'unsupported', []], 0]);
   s.session.kill();
@@ -450,20 +429,20 @@ const withTools = (fn) => async () => {
   try { await fn(h); } finally { await h.close(); }
 };
 
-test('waiting from the position type_shell returned catches output printed in between', withTools(async (h) => {
+test('waiting from the since type_shell returned catches output printed in between', withTools(async (h) => {
   const s = await h.openAs('main');
   await h.print(s, 'READY old\r\n');
-  const { position } = await h.use('main', 'type_shell', { shell: s.shell, text: 'go\n' });
+  const { since } = await h.use('main', 'type_shell', { shell: s.shell, text: 'go\n', quietMs: 100 });
   await h.print(s, 'READY new\r\n');
-  const r = await h.use('main', 'wait_shell', { shell: s.shell, text: ['READY'], since: position, timeoutMs: 2000 });
-  assert.deepEqual([r.reason, r.match.line, r.match.beforeCall, r.output], ['text', 'READY new', true, 'READY new\n']);
+  const r = await h.use('main', 'wait_shell', { shell: s.shell, text: ['READY'], since, timeoutMs: 2000 });
+  assert.deepEqual([r.reason, r.match.line, r.match.beforeCall, r.text], ['text', 'READY new', true, 'READY new\n']);
 }));
 
 test('a text on the screen before the call is reported as such, never as a match', withTools(async (h) => {
   const s = await h.openAs('main');
   await h.print(s, `${'w'.repeat(118)}READY\r\n`);
   const r = await h.use('main', 'wait_shell', { shell: s.shell, text: ['READY'], timeoutMs: 20 });
-  assert.deepEqual([r.reason, r.match, r.alreadyOnScreen, r.output], ['timeout', null, true, ''], 'the text wraps at the 120th column');
+  assert.deepEqual([r.reason, r.match, r.alreadyOnScreen, r.text], ['timeout', null, true, ''], 'the text wraps at the 120th column');
   const other = await h.use('main', 'wait_shell', { shell: s.shell, text: ['ready'], timeoutMs: 20 });
   assert.equal(other.alreadyOnScreen, false);
 }));
