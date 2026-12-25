@@ -68,6 +68,9 @@ function stateText(s: ConnState): string | null {
 
 const isOver = (s: ConnState) => s.kind === 'exited' || s.kind === 'failed' || s.kind === 'ended';
 
+// A level and the `moment` it was learned: heard from the socket, or the start of the listing that had it.
+type Learned = { level: AccessLevel; at: number };
+
 export function TerminalPane({ checkout, pane, listed, listedAt, focused, onFocus, onSplit, onClose, onSessionReplaced, onSetAccess, onProblem }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
@@ -79,9 +82,9 @@ export function TerminalPane({ checkout, pane, listed, listedAt, focused, onFocu
   // What the socket said: the shell's origin, its access level and the `moment` it was heard,
   // and whether the user has an unfinished line.
   const [shell, setShell] = useState<ShellOrigin | null>(null);
-  const [heard, setHeard] = useState<{ level: AccessLevel; at: number } | null>(null);
-  // When the pane last learned of each level, from its socket or a listing.
-  const learned = useRef<Partial<Record<AccessLevel, number>>>({});
+  const [heard, setHeard] = useState<Learned | null>(null);
+  // The newest level known, for what outlives a render.
+  const newest = useRef<Learned | null>(null);
   const [lineOpen, setLineOpen] = useState(false);
   const [tip, setTip] = useState<LinkTip>(null);
   const [size, setSize] = useState({ cols: 0, rows: 0 });
@@ -154,9 +157,8 @@ export function TerminalPane({ checkout, pane, listed, listedAt, focused, onFocu
         },
         onShell: setShell,
         onAccess: (level) => {
-          const at = moment();
-          learned.current[level] = at;
-          setHeard({ level, at });
+          newest.current = { level, at: moment() };
+          setHeard(newest.current);
         },
         onUserLine: setLineOpen,
         onBytes: (d) => t.write(d),
@@ -237,24 +239,18 @@ export function TerminalPane({ checkout, pane, listed, listedAt, focused, onFocu
   const agentName = origin?.openedBy === 'agent' ? origin.name ?? '' : null;
   // The newest information wins. A socket can be dead long before it closes, so a level heard
   // gives way to any listing started after it; an older listing never replaces it.
-  const access = heard && heard.at > listedAt ? heard.level : listed?.access ?? null;
+  const known = heard && heard.at > listedAt ? heard : listed && { level: listed.access, at: listedAt };
+  newest.current = known;
+  const access = known?.level ?? null;
   const held = useHeldLine(lineOpen && access === 'type' && state.kind === 'running');
   const shownTitle = title || (agentName === null ? checkoutLabel(checkout) : '');
 
-  const listedLevel = listed?.access;
-  useEffect(() => {
-    if (listedLevel) learned.current[listedLevel] = Math.max(learned.current[listedLevel] ?? 0, listedAt);
-  }, [listedLevel, listedAt]);
-  // The level shown by the time a change is answered.
-  const shown = useRef(access);
-  shown.current = access;
-
   // The answer sets no level, since it may come after a newer one: the socket and the listing
-  // bring it. The user is told only while the pane has learned from neither what became of the change.
+  // bring it. The user is told unless the chosen level is the newest known, learned since the change was sent.
   async function changeAccess(level: AccessLevel) {
     const name = <GivenName>{agentName || shownTitle}</GivenName>;
     const sent = moment();
-    const holds = () => (learned.current[level] ?? 0) > sent;
+    const holds = () => newest.current?.level === level && newest.current.at > sent;
     try {
       const listedAfter = await onSetAccess(level);
       if (!listedAfter && !holds()) {
@@ -264,7 +260,7 @@ export function TerminalPane({ checkout, pane, listed, listedAt, focused, onFocu
       if (holds()) return;
       onProblem(isUnanswered(e)
         ? `No answer${isTimeout(e) ? ' in time' : ''}. The switch shows the last confirmed level.`
-        : <>Agent access not changed for {name}{shown.current && <>: still “{accessLabel(shown.current)}”</>}. {e instanceof Error ? e.message : String(e)}</>);
+        : <>Agent access not changed for {name}{newest.current && <>: still “{accessLabel(newest.current.level)}”</>}. {e instanceof Error ? e.message : String(e)}</>);
     }
   }
 

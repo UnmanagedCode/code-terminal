@@ -85,8 +85,8 @@ cc agents can open shells and work in them with you, and can use your own shells
 - Each pane's header has a button for what agents may do with that shell: **Private**, **Agents can read**, **Agents can type**. Its menu explains each level.
 - Your own shells start Private, a shell an agent opened starts at Agents can type. **Restart** gives the pane a shell of your own, so Private.
 - **Taking over:** choose Private (or Agents can read) and agents can no longer type, from their next call on; a wait in progress ends at Private.
-- The switch shows only levels the backend has confirmed, and takes no second choice while a change is under way. A change that fails keeps the level and shows the reason in an alert; when only the answer was lost and the page has learned that the level holds, there is no alert.
-- The switch shows the newest level the page knows, from the pane's connection or the shell list, so it corrects itself with the next list even when the connection is dead. A detached or reconnecting pane can still change it. An alert says so when a change worked but the page could not learn the new level. A shell that is gone has no switch.
+- The switch shows only levels the backend has confirmed, and takes no second choice while a change is under way. A change that fails keeps the level and shows the reason in an alert; when only the answer was lost and the chosen level is the newest the page has learned since, there is no alert.
+- The switch shows the newest level the page knows, from the pane's connection or the shell list, so even when the connection is dead it corrects itself with the next list requested after the last level came over the connection. A detached or reconnecting pane can still change it. An alert says so when a change worked but the page could not learn the new level. A shell that is gone has no switch.
 - After a press, focus goes back to the terminal, so typing goes on; after the keyboard, to the switch. An open menu or dialog keeps focus when the shell's connection or state changes.
 
 ### Shells agents opened

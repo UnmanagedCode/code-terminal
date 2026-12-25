@@ -691,6 +691,42 @@ describe('TerminalPane', () => {
       expect(onProblem).not.toHaveBeenCalled();
     });
 
+    // Invariant: a change that took effect but did not last is reported: only the newest level known counts.
+    describe.each([
+      ['a lowering', 'type', 'private', 'Private', 'Agents can type'],
+      ['a raise', 'private', 'type', 'Agents can type', 'Private'],
+    ] as const)('%s set back by another window', (_n, before, chosen, choice, shown) => {
+      test.each([
+        ['heard', 'is refused', new Error('down')],
+        ['heard', 'gets no answer', new TypeError('Failed to fetch')],
+        ['heard', 'succeeds but its listing fails', null],
+        ['listed', 'gets no answer', new TypeError('Failed to fetch')],
+      ])('%s, is reported when the change %s', async (how, _what, error) => {
+        const change = heldChange();
+        const onProblem = vi.fn();
+        await attach(USER, before, { listed: row({ access: before }), onSetAccess: change.onSetAccess, onProblem });
+        pick(choice);
+        act(() => handlers!.onAccess(chosen));
+        if (how === 'heard') act(() => handlers!.onAccess(before));
+        else update({ listed: row({ access: before }), listedAt: moment() });
+        await (error ? change.refuse(error) : change.answer(false));
+        expect(label()).toBe(`Agent access: ${shown}`);
+        expect(onProblem).toHaveBeenCalledTimes(1);
+      });
+
+      // Invariant: when the chosen level is the newest known, whatever came between, there is nothing to report.
+      test.each([new Error('down'), new TypeError('Failed to fetch'), null])('and then set again, is not reported (%s)', async (error) => {
+        const change = heldChange();
+        const onProblem = vi.fn();
+        await attach(USER, before, { onSetAccess: change.onSetAccess, onProblem });
+        pick(choice);
+        for (const l of [chosen, before, chosen]) act(() => handlers!.onAccess(l));
+        await (error ? change.refuse(error) : change.answer(false));
+        expect(label()).toBe(`Agent access: ${choice}`);
+        expect(onProblem).not.toHaveBeenCalled();
+      });
+    });
+
     // Invariant: what was learned before the change was sent says nothing about it.
     test('the chosen level heard only before the change does not hide a refusal', async () => {
       const onProblem = vi.fn();

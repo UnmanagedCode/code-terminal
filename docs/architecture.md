@@ -163,9 +163,9 @@ $HOME/.local/state/code-terminal/       same shell/ and history/ on any other Sy
 **The access level a pane shows** is the newest information it has, whatever the state of its socket, which can be dead long before it closes:
 
 - `moment()` (`moment.ts`), a counter, stamps every level heard over the socket (`hello`, `access`) and the start of every `GET api/sessions`.
-- The level heard last is shown until a listing started after it is accepted; then that listing's `access` is, or no switch when it lacks the shell. A listing started earlier never replaces a level heard. So a wrong level lasts until the next good listing at most.
+- The level heard last is shown until a listing started after it is accepted; then that listing's `access` is, or no switch when it lacks the shell. A listing started earlier never replaces a level heard. So a wrong level lasts at most until the next good listing that was requested after the last level was heard.
 - The answer to `PUT api/sessions/:id/access` sets no level, since it may arrive after a newer one. `setAccess` fetches the listing after it.
-- An alert follows a change only when the pane has neither heard nor seen listed the chosen level since the change was sent, and the change failed or no listing started after its answer has arrived.
+- An alert follows a change only when the newest level known is not the chosen one, learned since the change was sent, and the change failed or no listing started after its answer has arrived.
 
 ## Tests
 
