@@ -216,7 +216,6 @@ test('why input cannot be tracked when it is typed', () => {
     ['the user pressed a key just before the prompt', 'user-typed', () => {
       const s = setup().ready(); s.user(); s.mark('C'); s.wait(10_000); s.user(); s.wait(SETTLE_MS - 1); s.prompt(); s.wait(SETTLE_MS - 1); return s;
     }],
-    ['no prompt shows yet after the user\'s input', 'user-typed', () => { const s = setup().ready(); s.user(); s.mark('C'); s.mark('P;0;0'); s.wait(60_000); return s; }],
   ];
   for (const [what, why, given] of cases) {
     const s = given();
@@ -226,6 +225,20 @@ test('why input cannot be tracked when it is typed', () => {
     s.print('not mine\n');
     s.prompt();
     assert.deepEqual(s.status(r), untracked(why), `${what}: marks after it change nothing`);
+  }
+});
+
+// Invariant: after a key pressed just before a prompt mark, input is the user's in doubt until the
+// prompt's text shows, however long that takes: SETTLE_MS counts from the text, not from the mark.
+test('input between the prompt mark and its text is not tracked when the user had just pressed a key', () => {
+  for (const waited of [0, 60_000]) {
+    const s = setup().ready();
+    s.user();
+    s.mark('C');
+    s.mark('P;0;0');
+    s.wait(waited);
+    s.tracker.agentInput(s.log.end, 'mine\r');
+    assert.deepEqual(s.status(s.tracker.latest()), untracked('user-typed'), `${waited} ms after the mark`);
   }
 });
 

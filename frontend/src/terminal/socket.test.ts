@@ -129,7 +129,7 @@ describe('connectSession', () => {
   const hello = { type: 'hello', state: { kind: 'running' }, title: '', access: 'type', openedBy: 'agent', name: 'dev', userLine: true };
 
   // Invariant: what the switch, the mark and the hint show comes from hello and then from each message.
-  test('the origin, the access level and the open line come from hello, later changes from their messages', () => {
+  test('the origin, the access level and whether agents are held back come from hello, later changes from their messages', () => {
     const { shells, levels, lines, hear } = connect();
     hear(hello);
     expect(shells).toEqual([{ openedBy: 'agent', name: 'dev' }]);
@@ -148,8 +148,8 @@ describe('connectSession', () => {
     expect(levels).toEqual([]);
   });
 
-  // Invariant: a page that no longer hears changes claims no level and no open line.
-  test.each([4000, 4001, 1006])('a socket closed with %i keeps the level and clears the open line', (code) => {
+  // Invariant: a page that no longer hears changes does not claim that agents are held back.
+  test.each([4000, 4001, 1006])('a socket closed with %i keeps the level and no longer says that agents are held back', (code) => {
     const { levels, lines, hear } = connect();
     hear(hello);
     FakeSocket.all[0].drop(code);

@@ -186,7 +186,7 @@ export async function run({ page, context, scratch, shot, issues }) {
   assert.equal(await panes(page).count(), 2);
   await until(async () => (await theirs.getAttribute('class')).includes('pane-focused'), 'the shown pane to be focused');
 
-  // The hint: not for ordinary typing, only for a line left open; two lines side by side, one in a full-width pane.
+  // The hint: not for ordinary typing, only once it has kept agents out for a while; two lines side by side, one in a full-width pane.
   await typeLine(page, theirs, "printf '\\033]0;npm run dev\\007'");
   await theirs.getByText('npm run dev', { exact: true }).waitFor();
   await both('7-side-by-side');
@@ -220,9 +220,9 @@ export async function run({ page, context, scratch, shot, issues }) {
     }
     await page.setViewportSize({ width: 1280, height: 800 });
   };
-  // Alone on the page the pane is a new one, attached again: it hears of the open line and waits out the delay.
+  // Alone on the page the pane is a new one, attached again: it hears that agents are held back and waits out the delay.
   await hint(theirs).waitFor({ timeout: 8000 });
-  // A resize makes bash redraw its line, which is output, not typing: the line stays open.
+  // A resize makes bash redraw its line, which is output and no new prompt: agents stay held.
   await atWidths(true);
   await theirs.locator('.pane-terminal').click();
   await page.keyboard.press('Enter');

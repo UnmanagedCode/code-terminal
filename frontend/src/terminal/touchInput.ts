@@ -145,9 +145,8 @@ export function attachTouchInput(t: Terminal, clipboard: ClipboardLike = navigat
   };
   const send = (s: string, as: 'bare' | 'typed' = 'typed') => {
     if (!s) return;
-    const outer = sending; // the host's flush sends a DEL inside another send
     sending = as;
-    try { t.input(s); } finally { sending = outer; }
+    try { t.input(s); } finally { sending = null; }
   };
   const onInput = (e: Event) => {
     // An edit means the browser did delete (or typed) after all. Cancel before mirroring: with an

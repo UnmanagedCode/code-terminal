@@ -220,8 +220,11 @@ test('what an agent types does not count as the user\'s, with or without Enter',
   const { s, upstream } = newSession({ reportsCommands: true });
   const client = await attached(s);
   mark(upstream, 'P;0;0');
-  s.type(Buffer.from('npm run'));
-  s.type(Buffer.from(' dev'));
+  for (const text of ['npm run', ' dev']) {
+    s.type(Buffer.from(text));
+    assert.equal(s.userTyping, false);
+    assert.deepEqual(lineMessages(client), []);
+  }
   const submitted = s.type(Buffer.from('\r'));
   assert.equal(upstream.binaryOut().toString(), 'npm run dev\r');
   assert.equal(s.commands.status(s.commands.recordAt(submitted)).untracked, null);

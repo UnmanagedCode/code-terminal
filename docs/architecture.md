@@ -146,8 +146,8 @@ $HOME/.local/state/code-terminal/       same shell/ and history/ on any other Sy
 | `terminal/TerminalPane.tsx` | xterm lifecycle (fit + web-links addons), states, Restart, link tooltip; `onData` runs through the pane's `Modifiers.apply` before `sendInput`; bar keys enter through `term.input` |
 | `terminal/PaneHeader.tsx` | the header; every variant is in the DOM and container queries in `index.css` choose by the header's own width |
 | `terminal/AccessSwitch.tsx` | the access switch, its menu, and where focus goes after it |
-| `terminal/useHeldLine.ts` | true once the user's line has kept agents out for `HELD_HINT_DELAY_MS` |
-| `terminal/socket.ts` | the attach socket; the shell's origin, access level and open line; backoff reattach; reports the theme's colours on each connect; asks `GET api/sessions` whether a dropped session still exists |
+| `terminal/useHeldLine.ts` | true once the user's typing at the prompt has kept agents out for `HELD_HINT_DELAY_MS` |
+| `terminal/socket.ts` | the attach socket; the shell's origin, access level and whether the user's typing keeps agents out; `sendInput` sends the key message before the bytes; backoff reattach; reports the theme's colours on each connect; asks `GET api/sessions` whether a dropped session still exists |
 | `terminal/keyPresses.ts` | `watchKeyPresses`: whether what xterm sends was entered by the user, by the browser event being handled |
 | `terminal/queryReplies.ts` | `silenceQueryReplies`: keeps the page's xterm from answering [terminal queries](#who-answers-terminal-queries) |
 | `terminal/links.ts` | the link policy for web links and OSC 8 |

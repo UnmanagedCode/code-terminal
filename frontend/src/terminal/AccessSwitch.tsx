@@ -17,7 +17,7 @@ export const HELD_TEXT = { why: "Agents can't type yet", remedy: 'press Enter or
 type Props = {
   // The last level the backend confirmed, also while a change is under way.
   level: AccessLevel;
-  // The user's unfinished line keeps agents from typing.
+  // The user has typed at the shell's prompt, which has kept agents from typing for a while.
   held: boolean;
   // Settles once the change is confirmed or has failed; never rejects.
   onChange(level: AccessLevel): Promise<void>;
@@ -50,7 +50,7 @@ export function AccessSwitch({ level, held, onChange, onFocusTerminal }: Props) 
   return (
     <>
       <button type="button" ref={button} className="access-switch" data-level={level}
-        aria-label={`Agent access: ${label}${held ? ', waiting for your unfinished line' : ''}`}
+        aria-label={`Agent access: ${label}${held ? ', agents wait until you press Enter or Ctrl+C' : ''}`}
         aria-haspopup="menu" aria-expanded={opener !== null} aria-busy={busy}
         onPointerDown={() => { if (!opener) fromTerminal.current = !!document.activeElement?.closest('.pane-terminal'); }}
         onKeyDown={() => { fromTerminal.current = false; }}
