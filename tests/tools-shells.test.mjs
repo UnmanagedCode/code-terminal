@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { AGENT_SHELLS_PER_CHECKOUT } from '../lib/sessionManager.js';
-import { VIEW_MAX_CHARS } from '../lib/toolViews.js';
+import { VIEWS, VIEW_MAX_CHARS } from '../lib/toolViews.js';
 import { attach, callTool, quietLog, toolHarness, until } from './helpers.mjs';
 
 const withTools = (fn, opts) => async () => {
@@ -165,6 +165,16 @@ test('command gives each command\'s exit code and output, and text and timeout t
   const r = await wait();
   assert.deepEqual([r.reason, r.commands, r.untracked], ['command', [one, { exitCode: 4, output: 'two' }], null]);
 }, BASH));
+
+// Invariant: the text view says so whenever `missed` is set, also when only a command's output was cut.
+test('as text, a cut command output is reported as discarded', () => {
+  const r = {
+    shell: 's', state: { kind: 'running' }, reason: 'command', untracked: null, match: null, alreadyOnScreen: false,
+    commands: [{ exitCode: null, output: 'cut' }], output: '$ ', position: 9,
+  };
+  assert.match(VIEWS.wait_shell({ ...r, missed: true }), /already discarded/);
+  assert.doesNotMatch(VIEWS.wait_shell({ ...r, missed: false }), /already discarded/);
+});
 
 test('another login shell answers unsupported at once', withTools(async (h) => {
   const s = await h.openAs('main');

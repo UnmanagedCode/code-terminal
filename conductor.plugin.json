@@ -253,7 +253,7 @@
             "alreadyOnScreen": { "type": "boolean", "description": "A wanted text was on the screen when the wait began." },
             "output": { "type": "string", "description": "Everything printed after since." },
             "position": { "type": "integer", "description": "Pass it as since to continue from here." },
-            "missed": { "type": "boolean", "description": "Output after since was already discarded." }
+            "missed": { "type": "boolean", "description": "Some of this output was already discarded." }
           }
         }
       },

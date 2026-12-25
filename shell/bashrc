@@ -38,6 +38,9 @@ fi
 # First, so that it sees the command's status, which it hands on to the user's own
 # hooks. `&& :` keeps that status from ending the shell under set -e and from
 # running an ERR trap. The redirection hides the hook's set -x trace; the user's
-# part keeps its stderr. A nested bash can inherit an exported PROMPT_COMMAND: it shares history
-# and prints no marks. A PROMPT_COMMAND array keeps its other elements.
-PROMPT_COMMAND='{ case $$ in "${__code_terminal_pid-}") __code_terminal_prompt && :;; *) history -a; history -c; history -r;; esac; } 2>/dev/null'"${PROMPT_COMMAND:+; $PROMPT_COMMAND}"
+# part keeps its stderr. No braces around it: a user's DEBUG trap may tell prompt
+# commands from typed ones by PROMPT_COMMAND starting with $BASH_COMMAND, and
+# braces are never part of that. A nested bash can inherit an exported
+# PROMPT_COMMAND: it shares history and prints no marks. A PROMPT_COMMAND array
+# keeps its other elements.
+PROMPT_COMMAND='case $$ in "${__code_terminal_pid-}") __code_terminal_prompt && :;; *) history -a; history -c; history -r;; esac 2>/dev/null'"${PROMPT_COMMAND:+; $PROMPT_COMMAND}"

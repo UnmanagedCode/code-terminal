@@ -131,7 +131,7 @@ A shell's output is also kept as plain text (`lib/outputLog.js`), addressed by *
 
 - `not-started`, `full-screen` and a late first prompt hold for the moment only: a later wait with the same `since` can still get the result.
 - Input that arrives while the agent's command runs does not take that command away, only the lines after it.
-- An agent's own Ctrl+C does not take its running command away either, but it counts as other input for the **next** one: a line typed less than `SETTLE_MS` after the Ctrl+C, or after the prompt that follows it, is `other-input`.
+- An agent's own Ctrl+C does not take its running command away either, but it counts as other input for the **next** one: a line typed less than `SETTLE_MS` after the Ctrl+C, or after the prompt that follows it, is `other-input`. When the program ignores the Ctrl+C and still runs, the line goes to it and is `program-running`.
 - **An Enter that crosses a prompt:** when the user's Enter came less than `SETTLE_MS` before a prompt and may not be answered, a line break in the output after that prompt counts as their unfinished line, and agents get `user-typed` until the next command. A prompt of several lines looks the same, so there one agent input goes untracked.
 - After a multi-line input whose lines were one command, the wait ends `SPLIT_GRACE_MS` after the prompt.
 

@@ -171,6 +171,22 @@ for (const name of Object.keys(SHELLS)) {
       });
     }
 
+    if (name === 'bash') {
+      // Invariant: the first command after a typed one, or after an empty Enter, is one PROMPT_COMMAND starts with. Prompt themes tell by it.
+      const trap = 'trap \'case $PROMPT_COMMAND in "$BASH_COMMAND"*) echo prompt;; *) echo "$BASH_COMMAND";; esac >>"$HOME/trapped"\' DEBUG';
+      it('a DEBUG trap can tell our hook from a typed command', trap, async (s) => {
+        const file = path.join(s.home, 'trapped');
+        const firstOf = async (line, n) => {
+          const from = fs.readFileSync(file, 'utf8').length;
+          await result(s, line);
+          return fs.readFileSync(file, 'utf8').slice(from).split('\n').slice(0, n);
+        };
+        assert.deepEqual(await firstOf('echo one', 2), ['echo one', 'prompt']);
+        await s.prompt();
+        assert.deepEqual(await firstOf('', 1), ['prompt']);
+      });
+    }
+
     it('a startup file that prints or reads marks of another shell does not take over', `printf '\\033]7717;1;C\\007'`, async (s) => {
       assert.deepEqual(await result(s, "printf '\\033]7717;1;P;9;0\\007'; (exit 2)"), [[2, '']]);
     });
