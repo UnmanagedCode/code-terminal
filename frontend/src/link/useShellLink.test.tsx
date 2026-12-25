@@ -60,7 +60,8 @@ test.each([
   expect(active()).toBe('alpha/feat');
   expect(tabs()).toEqual(['alpha', 'alpha/feat']);
   expect(screen.getByRole('region').dataset.focused).toBe('true');
-  expect(location.search).toBe('?project=alpha&worktree=feat');
+  // The URL follows in an effect, after the pane is on the page.
+  await waitFor(() => expect(location.search).toBe('?project=alpha&worktree=feat'));
 });
 
 // Invariant: a shell that has a pane is focused, not given another.
@@ -70,7 +71,7 @@ test('a link to a shell with a pane focuses that pane', async () => {
   await follow(`?project=alpha&shell=${F}`);
   await waitFor(() => expect(shells()).toEqual([A, F]));
   await settle();
-  expect(screen.getAllByRole('region').map((r) => r.dataset.focused)).toEqual(['false', 'true']);
+  await waitFor(() => expect(screen.getAllByRole('region').map((r) => r.dataset.focused)).toEqual(['false', 'true']));
 });
 
 // Invariant: an ended shell can still be read, so its link works.
@@ -164,6 +165,9 @@ test('Back does not repeat a link', async () => {
   const push = vi.spyOn(history, 'pushState');
   await follow(`?project=alpha&shell=${F}`);
   await waitFor(() => expect(active()).toBe('alpha/feat'));
+  await waitFor(() => expect(push).toHaveBeenCalled());
+  // Time for a second entry, which there must not be.
+  await settle();
   expect(push.mock.calls.map((c) => c[2])).toEqual(['?project=alpha&worktree=feat']);
   cleanup();
   push.mockClear();
