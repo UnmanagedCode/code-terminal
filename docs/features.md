@@ -11,15 +11,16 @@
 
 - A tab is one **checkout**: a project's main checkout, or one of its worktrees. Its label is `<project>` or `<project>/<worktree>`; each tab has its own split layout, and every shell in it runs in that checkout.
 - Per tab: a `⋮` actions button (`Actions for <label>`; a right-click on the tab opens the same menu) and `×` (`Close <label>`).
-- **Menu:** **Close**, **Close others** (only with more than one tab), **Copy name** (the label, to the clipboard). Arrow keys move, Esc closes.
+- **Menu:** **Show N agent shells** (only when [agents opened some](#shells-agents-opened) no pane shows), **Close**, **Close others** (only with more than one tab), **Copy name** (the label, to the clipboard). Arrow keys move, Esc closes.
+- Menus stay under their button when the page resizes or scrolls, as it does when a soft keyboard goes away, and always lie inside the page.
 - **Closing a tab** (×, menu, **Close others**, the gone banner's **Close tab**):
-  - the page asks the backend for the running shells of the target checkouts; when there are any (or the count cannot be fetched), a dialog says how many will be killed — **Cancel** sends nothing, **Kill shells and close** proceeds;
+  - the page asks the backend for the running shells of the target checkouts; when there are any (or the count cannot be fetched), a dialog says how many will be killed and names those agents opened — **Cancel** sends nothing, **Kill shells and close** proceeds;
   - the backend then kills every shell of the checkout (including ones the page does not list) and deletes its saved layout; the tab goes away only after that succeeded, else it stays and the error is shown;
   - a shell that finishes opening after its tab closed is killed at once.
 - **Shortcuts:** Ctrl/⌘+1…8 activate that tab, Ctrl/⌘+9 the last. They work while focus is inside the page, including inside a terminal, and the key never reaches the shell. Not handled while a dialog is open.
 - **Persistence:** the open tabs and the active one are kept per browser (`localStorage`, key `code-terminal:tabs`); layouts and shells live on the backend. The active tab is mirrored into the URL: `?project=<name>` (main checkout) or `?project=<name>&worktree=<name>`. Opening such a URL adds or activates that tab; browser back/forward do the same. Restoring tabs never starts a shell. A click from cc's row menu arrives as `?ccProject=` params and is replaced in place by this route, so a reload or Back never repeats it.
 - **Gone checkout:** when cc's project list no longer has the tab's project or worktree, its tab is struck through and a banner above the layout says so, with **Close tab**. Your shells keep running until the tab is closed; shells agents opened in a deleted worktree close by themselves. New shell, split and Restart show cc's refusal.
-- **Shells no pane shows** (a layout save was lost, or another browser's older layout overwrote this one): a banner "N shells in this checkout are not in this layout" with **Show**, which gives each a pane beside the focused one. Never automatic: a shell has one client, and adopting it would take it from another browser.
+- **Your shells no pane shows** (a layout save was lost, or another browser's older layout overwrote this one): a banner "N shells in this checkout are not in this layout" with **Show**, which gives each a pane beside the focused one. Never automatic: a shell has one client, and adopting it would take it from another browser.
 
 ## Open from code-conductor
 
@@ -48,14 +49,16 @@
 ## Workspace
 
 - No tab open: "No checkout open." and **Open a checkout**.
+- Empty layout with agent shells: "No shell shown in <label>. Agents opened N here.", **Show** and **New shell**.
 - Empty layout: "No shells in <label> yet." and **New shell** — disabled with cc's reason when the System has no pty, and while the checkout's first shell is being created.
 - Layouts persist per checkout on the backend, so the arrangement survives a reload or another browser. A change still waiting to be saved (a closed pane, a dragged divider) is sent when the page is hidden or reloaded.
 - Inactive tabs are unmounted: switching back reattaches each pane and replays its screen.
 
 ## Panes
 
-- Header: the program's title (as text) or else the tab's label, and three buttons: **Split side by side**, **Split stacked**, **Close shell**.
-- A split opens a new shell in the tab's checkout. **Close** kills the shell; its sibling takes the space and focus moves there.
+- Header: the program's title (as text) or else the tab's label, after the [mark and name](#shells-agents-opened) of a shell an agent opened; the [access switch](#the-access-switch); and three buttons: **Split side by side**, **Split stacked**, **Close shell**.
+- A split opens a new shell in the tab's checkout. **Close** kills the shell (after asking, when it runs and an agent opened it); its sibling takes the space and focus moves there.
+- A narrow header shortens the name first, then drops words and at last the split buttons; the mark, the switch and **Close shell** always stay. Its height never changes, so nothing in it resizes the program.
 - Dividers drag with the pointer, or move with the arrow keys when focused; ratios are clamped so no pane vanishes.
 - The terminal's size follows the pane: every resize reaches the program (`stty size` matches the pane).
 
@@ -73,15 +76,40 @@
 - **Restart** opens a new shell in the same checkout, in the same pane.
 - **Reload** keeps shells: each pane reattaches and replays its screen and scrollback (up to `SCROLLBACK_LINES`, `lib/session.js`), including a full-screen program's alternate screen and modes such as bracketed paste.
 
-## Shells agents open
+## Shells agents use
 
 cc agents can open shells and work in them with you, and can use your own shells when their access level allows ([agent shells](agent-shells.md)).
 
-- An agent's shell belongs to a checkout like any other: it counts as running in the picker, and the checkout's tab offers it in the banner "N shells in this checkout are not in this layout" → **Show**. Without an open tab nothing announces it.
-- Shown in a pane it is an ordinary shell: you and the agent type into the same program. While you have an unfinished line, agents cannot type; Enter or Ctrl+C lets them again.
-- **Closing its pane or its tab kills it**, like your own shells; the tab's dialog counts it.
-- It outlives the agent's session, and closes by itself when its worktree is deleted.
-- Your own shells start private: agents see that they exist, not what is in them. The page has no control to change that.
+### The access switch
+
+- Each pane's header has a button for what agents may do with that shell: **Private**, **Agents can read**, **Agents can type**. Its menu explains each level.
+- Your own shells start Private, a shell an agent opened starts at Agents can type. **Restart** gives the pane a shell of your own, so Private.
+- **Taking over:** choose Private (or Agents can read) and agents can no longer type, from their next call on; a wait in progress ends at Private.
+- The switch shows only levels the backend has confirmed, and takes no second choice while a change is under way. A change that fails keeps the level and shows the reason in an alert; when only the answer was lost and the chosen level is the newest the page has learned since, there is no alert.
+- The switch shows the newest level the page knows, from the pane's connection or the shell list, so even when the connection is dead it corrects itself with the next list requested after the last level came over the connection. A detached or reconnecting pane can still change it. An alert says so when a change worked but the page could not learn the new level. A shell that is gone has no switch.
+- After a press, focus goes back to the terminal, so typing goes on; after the keyboard, to the switch. An open menu or dialog keeps focus when the shell's connection or state changes.
+
+### Shells agents opened
+
+- **Mark:** a filled violet chip with a robot, in the pane's header, before the name the agent gave the shell. Violet means "an agent opened this" everywhere on the page.
+- **Notice:** a row above the panes says when an agent opened a shell that no pane shows, in any checkout, with or without a tab. One shell at a time, oldest first, with the number that waits.
+  - It never changes a tab or a layout by itself. **Show** opens the checkout's tab and gives the shell a pane; **×** dismisses it.
+  - Dismissals are kept per browser (`localStorage`, key `code-terminal:dismissed-agent-shells`).
+- **Count on the tab:** a tab whose checkout has running agent shells no pane shows has their number in its `⋮` button, dismissed or not. The menu's first item shows them, ended ones too.
+- **Show** puts the pane beside the focused one, or below it on a page narrower than `SIDE_BY_SIDE_QUERY` (`frontend/src/App.tsx`). It never starts a shell or gives a shell a second pane.
+- **Closing asks first:** closing the pane of a running shell an agent opened, and closing a tab, whose dialog names the agents' shells it kills. Your own pane closes at once.
+- An agent's shell outlives the agent's session, and closes by itself when its worktree is deleted.
+
+### When your line blocks agents
+
+- While you have an unfinished line, agents cannot type. At Agents can type, once the line has been open for `HELD_HINT_DELAY_MS` (`frontend/src/terminal/useHeldLine.ts`), the header says **Agents can't type yet: press Enter or Ctrl+C**. Ordinary typing does not bring it up.
+- In a header too narrow for the text, a pause badge sits on the switch and the text is at the top of its menu.
+
+### Links to a shell
+
+- A link an agent gives (`…&shell=<id>`) opens the shell's own checkout and shows or focuses the shell, on load and in an open page. An ended shell is shown too.
+- A shell that is gone gives an alert; tabs, panes and focus stay as they are.
+- On load the page shows "Opening the linked shell…" until the shell is found, and attaches to no other shell before. In an open page the current view stays. Your own tab actions cancel a link still being looked up; the latest link wins.
 
 ## Links
 
@@ -162,5 +190,5 @@ cc agents can open shells and work in them with you, and can use your own shells
 ## Security decisions
 
 - Not loaded: xterm's clipboard addon (OSC 52 cannot write the clipboard), image addon, WebGL addon, ligatures addon; xterm's `windowOptions` stay off.
-- Titles, cc reasons and errors render as text, never markup.
+- Titles, agents' shell names, cc reasons and errors render as text, never markup. Names and titles sit in `<bdi>`; inside a sentence of the page (notice, alert, dialog) they are set apart by weight and background (`frontend/src/GivenName.tsx`), so quotes or separators in them cannot pass for the page's; attributes get them without direction-changing characters (`frontend/src/untrusted.ts`).
 - The request guard and CSP: [protocol](protocol.md#request-guard).

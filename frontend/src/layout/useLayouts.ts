@@ -19,12 +19,14 @@ export function useLayouts(isOpen: (c: Checkout) => boolean, report: (e: unknown
     const key = checkoutKey(c);
     if (key in ref.current) return ref.current[key];
     const tree = await api.getLayout(c);
+    // Its tab was closed meanwhile: a layout kept now would come back with the next tab.
+    if (!isOpen(c)) return tree;
     if (!(key in ref.current)) {
       ref.current = { ...ref.current, [key]: tree };
       setLayouts(ref.current);
     }
     return ref.current[key];
-  }, []);
+  }, [isOpen]);
 
   const unschedule = useCallback((key: string) => {
     clearTimeout(timers.current.get(key)?.timer);

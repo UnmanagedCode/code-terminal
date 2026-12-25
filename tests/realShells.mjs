@@ -99,7 +99,7 @@ export async function openShell(name, { home = makeHome(name, promptRc(name)), s
   const page = new StubSocket();
   session.attach(page, { repliesByBackend: true });
   const s = {
-    session, home, raw: '',
+    session, page, home, raw: '',
     skip: (ms) => { skipped += ms; },
     // Both return where the output stood.
     agent: (text) => session.type(Buffer.from(text)),

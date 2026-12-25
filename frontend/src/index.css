@@ -1,5 +1,8 @@
 @import './cc-theme-fallback.css';
 
+/* "An agent opened this", everywhere on the page. */
+:root { --agent: var(--plan); }
+
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; }
 body {
@@ -66,10 +69,13 @@ button, select { font: inherit; }
   cursor: pointer;
 }
 .tab-button { width: 1.5rem; height: 1.5rem; }
+.tab-more:has(.agent-mark) { width: auto; padding: 0 0.125rem; gap: 0.125rem; }
+.tab-more .agent-mark { padding: 0 0.25rem 0 0.1875rem; }
 .menu {
   position: fixed;
   z-index: 20;
   min-width: 9rem;
+  overflow-y: auto;
   padding: 0.25rem;
   border: 1px solid var(--border);
   border-radius: calc(var(--radius) - 0.25rem);
@@ -88,6 +94,22 @@ button, select { font: inherit; }
   cursor: pointer;
 }
 .menu-item:hover, .menu-item:focus-visible { background: var(--accent); color: var(--accent-foreground); }
+.access-menu { width: 19rem; max-width: calc(100vw - 1rem); }
+.menu-title { margin: 0; padding: 0.25rem 0.5rem; color: var(--muted-foreground); font-size: 0.75rem; font-weight: 600; }
+.menu-held {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  margin: 0 0 0.25rem;
+  padding: 0.375rem 0.5rem;
+  border: 1px solid var(--warning);
+  border-radius: calc(var(--radius) - 0.375rem);
+  font-size: 0.8125rem;
+}
+.access-item { display: grid; grid-template-columns: 0.875rem 1fr; column-gap: 0.5rem; align-items: center; padding: 0.375rem 0.5rem; }
+.access-item > small { grid-column: 2; color: var(--muted-foreground); font-size: 0.75rem; }
+.access-dot { width: 0.875rem; height: 0.875rem; border: 1.5px solid var(--muted-foreground); border-radius: 50%; }
+[aria-checked='true'] > .access-dot { border-color: var(--primary); background: radial-gradient(circle, var(--primary) 0 3px, transparent 3.5px); }
 .workspace {
   flex: 1;
   min-width: 0;
@@ -104,7 +126,8 @@ button, select { font: inherit; }
   gap: 0.5rem;
   color: var(--muted-foreground);
 }
-.empty p { margin: 0; }
+.empty p { margin: 0; text-align: center; }
+.empty-actions { display: flex; gap: 0.5rem; }
 .empty-note { max-width: 32rem; font-size: 0.75rem; text-align: center; overflow-wrap: anywhere; }
 
 /* Buttons (cc's variants: ghost icon, default, outline) */
@@ -180,18 +203,138 @@ button, select { font: inherit; }
 }
 .pane-focused { border-color: var(--primary); }
 .pane-header {
-  display: flex;
-  align-items: center;
-  gap: 0.375rem;
+  container-type: inline-size;
   flex: none;
   height: 2rem;
-  padding: 0 0.25rem 0 0.625rem;
   border-bottom: 1px solid var(--border);
   background: var(--muted);
   font-size: 0.8125rem;
 }
-.pane-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pane-bar { display: flex; align-items: center; gap: 0.375rem; height: 100%; padding: 0 0.25rem 0 0.625rem; }
+.pane-bar-agent { padding-left: 0.375rem; }
+.pane-names { flex: 1; min-width: 0; display: flex; align-items: center; gap: 0.375rem; }
+.pane-name, .pane-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pane-name { flex: 0 1 auto; font-weight: 500; }
+.pane-title { flex: 1 1 0; }
+.pane-name + .pane-title { color: var(--muted-foreground); }
 .pane-actions { display: flex; flex: none; }
+
+/* The chip that means "an agent opened this" */
+.agent-mark {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  height: 1.25rem;
+  padding: 0 0.375rem 0 0.1875rem;
+  border-radius: calc(var(--radius) - 0.375rem);
+  background: var(--agent);
+  color: var(--card);
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+.agent-mark svg { width: 0.875rem; height: 0.875rem; }
+.agent-mark > svg:only-child { margin-right: -0.1875rem; }
+
+/* Why agents cannot type yet, right after the name */
+.pane-bar-held > .pane-names { flex: 0 1 auto; }
+.pane-hint { flex: 1 0 auto; display: flex; align-items: center; gap: 0.3rem; white-space: nowrap; }
+.pane-hint svg, .menu-held svg { flex: none; color: var(--warning); }
+.hint-why { font-weight: 500; }
+
+/* A name from an agent or a program inside one of the page's sentences: one unit, on every line it wraps to */
+.given-name {
+  padding: 0.0625rem 0.25rem;
+  border-radius: 0.25rem;
+  background: color-mix(in oklab, var(--foreground) 12%, transparent);
+  color: var(--foreground);
+  font-weight: 600;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  overflow-wrap: anywhere;
+}
+
+/* The access switch: an outlined button inside a hit area of the header's full height */
+.access-switch {
+  --access-edge: color-mix(in oklab, var(--muted-foreground) 45%, transparent);
+  --access-icon: var(--foreground);
+  flex: none;
+  align-self: stretch;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--foreground);
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.access-face {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  height: 1.5rem;
+  padding: 0 0.375rem;
+  border: 1px solid var(--access-edge);
+  border-radius: calc(var(--radius) - 0.375rem);
+  background: var(--background);
+}
+.access-switch[data-level='read'] { --access-edge: var(--info); --access-icon: var(--info); }
+.access-switch[data-level='type'] { --access-edge: var(--primary); --access-icon: var(--primary); }
+.access-switch:hover .access-face, .access-switch[aria-expanded='true'] .access-face { background: var(--accent); }
+.access-switch[aria-busy='true'] { cursor: progress; }
+.access-icon, .access-chevron { display: inline-flex; }
+.access-icon { color: var(--access-icon); }
+.access-icon svg { width: 0.875rem; height: 0.875rem; }
+.access-chevron svg { width: 0.75rem; height: 0.75rem; }
+.access-short, .access-badge { display: none; }
+.access-badge {
+  position: absolute;
+  top: -0.25rem;
+  right: -0.375rem;
+  border-radius: 50%;
+  background: var(--foreground);
+  color: var(--background);
+}
+
+/* What the header shows, by its own width. Its height stays the same. */
+@container (min-width: 30rem) {
+  .pane-bar-held > .pane-names > .pane-title, .pane-bar-held:not(.pane-bar-agent) > .pane-names { display: none; }
+}
+@container (max-width: 43.99rem) {
+  .hint-text { display: flex; flex-direction: column; font-size: 0.6875rem; line-height: 1.2; }
+  .hint-colon { display: none; }
+}
+@container (max-width: 29.99rem) {
+  .agent-word, .access-long, .pane-name + .pane-title { display: none; }
+  .pane-bar > .agent-mark { padding: 0 0.1875rem; }
+  .pane-bar > .agent-mark > svg { margin: 0; }
+  .access-short { display: inline; }
+  .access-badge { display: flex; }
+}
+@container (min-width: 21rem) and (max-width: 29.99rem) {
+  .pane-bar-held > .pane-names { display: none; }
+}
+@container (max-width: 20.99rem) {
+  .pane-hint { display: none; }
+  .pane-bar-held > .pane-names { flex: 1; }
+}
+@container (max-width: 14.99rem) {
+  .access-short { display: none; }
+  .access-switch { min-width: 2.75rem; }
+  .pane-actions > .icon-button { width: 1.5rem; }
+  .pane-bar { gap: 0.125rem; padding-left: 0.25rem; }
+}
+@container (max-width: 9.49rem) {
+  .pane-split { display: none; }
+}
+@media (hover: none) {
+  .access-switch { min-width: 2.75rem; }
+  .menu-item { min-height: 2.75rem; }
+}
 .pane-body { position: relative; flex: 1; min-height: 0; }
 .pane-terminal { position: absolute; inset: 0.25rem 0 0 0.5rem; }
 .pane-state {
@@ -260,7 +403,13 @@ button, select { font: inherit; }
   border-radius: calc(var(--radius) - 0.25rem);
   background: var(--card);
 }
-.banner span { flex: 1; overflow-wrap: anywhere; }
+.banner > span:not(.agent-mark) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.banner > .button { flex: none; }
+.agent-notice { border-color: var(--agent); }
+@media (max-width: 39.99rem) {
+  .agent-notice { gap: 0.375rem; padding: 0.375rem 0.25rem 0.375rem 0.5rem; font-size: 0.8125rem; }
+  .agent-notice > .button { padding: 0 0.625rem; }
+}
 
 /* Dialogs (native <dialog>) */
 .dialog {

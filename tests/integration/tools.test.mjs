@@ -1,7 +1,7 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { PLUGIN_ID, addProviderProject, createWorktree, startScratchCc, startSession } from '../../harness/scratch-cc.mjs';
+import { PLUGIN_ID, addProviderProject, createWorktree, startScratchCc, startSession, useTool } from '../../harness/scratch-cc.mjs';
 import { SKIP, attach, newShell, pluginApi } from './realCc.mjs';
 
 let scratch;
@@ -26,15 +26,7 @@ after(async () => { if (scratch) await scratch.stop(); });
 
 const opts = { skip: SKIP, timeout: 120_000 };
 
-// A tool call through cc, as an agent's session makes it: the result, or cc's refusal `{ok: false, code, …}`.
-async function use(who, tool, args = {}) {
-  const res = await fetch(`${scratch.url}/mcp/${session[who]}/tools/${PLUGIN_ID}__${tool}`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(args),
-  });
-  const body = await res.json();
-  assert.equal(res.status, 200, JSON.stringify(body));
-  return body;
-}
+const use = (who, tool, args) => useTool(scratch, session[who], tool, args);
 
 async function open(who, args) {
   const r = await use(who, 'open_shell', args);

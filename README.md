@@ -12,6 +12,7 @@ A [code-conductor](https://github.com/UnmanagedCode/code-conductor) (cc) plugin:
 - "Open terminal" in cc's project and worktree `⋮` menus opens (or reuses) that checkout's tab.
 - On touch devices, an extra-keys bar (Esc, Tab, one-shot/lockable Ctrl and Alt, arrows, a few symbols) under each pane, and a hidden touch input that takes the typing so soft keyboards do not suggest, autocorrect, auto-space or capitalize.
 - cc agents open, read and type into shells through MCP tools, within the access level each shell has: [docs/agent-shells.md](docs/agent-shells.md).
+- A switch in each pane's header sets what agents may do with that shell, and a notice tells when an agent opened one.
 - Projects on a System without terminal support are shown disabled with cc's reason.
 
 Details: [docs/features.md](docs/features.md).
@@ -24,7 +25,7 @@ Details: [docs/features.md](docs/features.md).
 - **Serving:** `server.js` listens on `127.0.0.1:$PORT` (default 4000), serves an allowlist of files from `frontend/dist`, and sends a CSP and `nosniff` on every response.
 - **Security:** every upgrade and every `/api/*` request except `GET /api/health` and `/api/mcp` passes an Origin/Host guard that refuses cross-site reads and mutations and any request naming the backend's own port (a direct dial, or DNS rebinding onto that port); mutations need a JSON content type. The tool endpoint `/api/mcp` has its own guard, which admits calls of the shape cc sends (no Origin, the backend's own loopback address as Host, JSON); a local process can make the same call. Health and static files are unguarded. See [docs/protocol.md](docs/protocol.md#request-guard).
 - **Data:** `$CONDUCTOR_PLUGIN_DATA_DIR` (cc sets it to `<PROJECTS_ROOT>/.code-conductor/plugins/data/code-terminal`; layouts, history, shell integration); on other Systems `$HOME/.local/state/code-terminal/`.
-- **Host contract:** `index.html` (served at `/plugins/code-terminal/`) loads `../../pluginBridge.js` and `../../pluginTheme.css`, so they resolve under whatever URL prefix cc is served at; all other URLs are relative; route state in `?project=<name>[&worktree=<name>]` (cc's menu sends `?ccProject=&ccWorktree=`, replaced by that route); open tabs in `localStorage` (`code-terminal:tabs`); width capped by `var(--cc-session-width, none)`; `frontend/src/cc-theme-fallback.css` keeps the page legible standalone.
+- **Host contract:** `index.html` (served at `/plugins/code-terminal/`) loads `../../pluginBridge.js` and `../../pluginTheme.css`, so they resolve under whatever URL prefix cc is served at; all other URLs are relative; route state in `?project=<name>[&worktree=<name>]`, and `&shell=<id>` in a link shows that shell (cc's menu sends `?ccProject=&ccWorktree=`, replaced by that route); open tabs in `localStorage` (`code-terminal:tabs`); width capped by `var(--cc-session-width, none)`; `frontend/src/cc-theme-fallback.css` keeps the page legible standalone.
 
 ```
 conductor.plugin.json   plugin manifest
@@ -55,7 +56,7 @@ Internals: [docs/architecture.md](docs/architecture.md).
 | `npm test` | backend (`node --test "tests/**/*.test.mjs"`) then frontend (`vitest run --config frontend/vitest.config.ts`) |
 | `d=$(mktemp -d) && sh harness/fetch-zsh.sh "$d"`, then `TEST_ZSH_ROOT="$d" REQUIRE_ZSH=1 npm run test:server` | also tests a real zsh on a Debian host that has none; installs nothing |
 | `RUN_REAL_CC=1 npm run test:server` | also runs `tests/integration/` against scratch ccs (needs `CC_PROJECTS_ROOT`) |
-| `node harness/playwright/run.mjs [split\|reload\|history\|untrusted-output\|tabs\|menu\|mobile\|replies]` | visual scenarios against a scratch cc; screenshots in `harness/playwright/out/` |
+| `node harness/playwright/run.mjs [split\|reload\|history\|untrusted-output\|tabs\|menu\|mobile\|replies\|agents\|agents-mobile]` | visual scenarios against a scratch cc; screenshots in `harness/playwright/out/` |
 | `node harness/playwright/screenshot.mjs [out.png]` | screenshot of the standalone page |
 | `npx vite build --config harness/mobile-input/vite.config.ts` | builds the phone test page into `harness/mobile-input/dist/` |
 
@@ -72,7 +73,7 @@ All need `CC_PROJECTS_ROOT` exported when run outside a cc-spawned shell.
 - Ctrl/⌘+1…9 switch tabs only while focus is inside the plugin's frame, and never reach the shell.
 - Browsers that ignore `interactive-widget=resizes-content` (iOS Safari) overlay the soft keyboard instead of resizing the page, so it can cover the extra-keys bar.
 - Agents stay blocked from typing after the user presses a lone key in a program (`y` at a prompt, `j` in `less`), until Enter, Ctrl+C or the end of a full-screen program: [the user-line rule](docs/agent-shells.md#the-user-line-rule).
-- The page has no control for a shell's access level, and levels are lost, with the shells, when the plugin backend restarts.
+- Access levels are lost, with the shells, when the plugin backend restarts.
 - Access levels guide cooperating agents; they do not stop hostile local code, which can call the tool endpoint as any session or the access route with a forged `Origin`.
 - Shells do not survive a restart of the plugin backend, of cc, or of a remote System's provider: their panes show `ended` with **Restart**.
 - bash runs as an interactive shell that loads the login files itself, not as `bash -l` (a login bash never reads an init file, which per-project history needs).

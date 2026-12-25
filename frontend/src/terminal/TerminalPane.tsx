@@ -1,37 +1,55 @@
 // One pane: an xterm.js terminal attached to a backend session, its header, and
 // the session's state with Restart once it is over.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import '@xterm/xterm/css/xterm.css';
-import { clampTitle, SCROLLBACK_LINES } from '../../../shared/terminal.js';
-import { createSession } from '../api';
+import { clampTitle, SCROLLBACK_LINES, type AccessLevel } from '../../../shared/terminal.js';
+import { createSession, isTimeout, isUnanswered, type SessionInfo, type ShellOrigin } from '../api';
 import { checkoutLabel, type Checkout } from '../checkout';
+import { GivenName } from '../GivenName';
 import type { Pane, SplitDir } from '../layout/tree';
-import { CloseIcon, SplitColIcon, SplitRowIcon } from '../icons';
+import { moment } from '../moment';
+import { plainText } from '../untrusted';
+import { AccessSwitch, accessLabel } from './AccessSwitch';
 import { ExtraKeys } from './ExtraKeysBar';
 import { keySequence, Modifiers, type ExtraKeyId } from './extraKeys';
 import { attachClipboardKeys } from './keys';
 import { activateLink, linkTip, type LinkTip } from './links';
+import { PaneHeader } from './PaneHeader';
 import { silenceQueryReplies } from './queryReplies';
 import { connectSession, type ConnState, type Connection } from './socket';
 import { disableTextAssist } from './softKeyboard';
 import { attachTouchInput, type TouchInput } from './touchInput';
 import { attachTouchScroll } from './touchScroll';
 import { onThemeChange, terminalTheme, TERMINAL_FONT } from './theme';
+import { useHeldLine } from './useHeldLine';
 import { useTouchDevice } from './useTouchDevice';
 
+// What a pane knows of its shell when it is closed; `running`: the shell is not over.
+export type PaneShell = ShellOrigin & { running: boolean };
 
 type Props = {
   checkout: Checkout;
   pane: Pane;
+  // The shell's row in the polled listing; null while it has none.
+  listed: SessionInfo | null;
+  // The `moment` that listing's request started.
+  listedAt: number;
   focused: boolean;
   onFocus(): void;
   onSplit(dir: SplitDir): void;
-  onClose(): void;
+  // `null`: the backend has not said yet what shell this is.
+  onClose(shell: PaneShell | null): void;
   onSessionReplaced(sessionId: string): void;
+  // Resolves once the backend confirmed the level, with whether a listing started after that has arrived; rejects when it did not confirm.
+  onSetAccess(level: AccessLevel): Promise<boolean>;
+  onProblem(message: ReactNode): void;
 };
+
+// Whether a menu or dialog is open, anywhere on the page.
+const popupOpen = () => document.querySelector('[role="menu"], dialog[open]') !== null;
 
 function fontsReady(): Promise<unknown> {
   return document.fonts?.load(`13px ${TERMINAL_FONT}`).catch(() => undefined) ?? Promise.resolve();
@@ -50,7 +68,10 @@ function stateText(s: ConnState): string | null {
 
 const isOver = (s: ConnState) => s.kind === 'exited' || s.kind === 'failed' || s.kind === 'ended';
 
-export function TerminalPane({ checkout, pane, focused, onFocus, onSplit, onClose, onSessionReplaced }: Props) {
+// A level and the `moment` it was learned: heard from the socket, or the start of the listing that had it.
+type Learned = { level: AccessLevel; at: number };
+
+export function TerminalPane({ checkout, pane, listed, listedAt, focused, onFocus, onSplit, onClose, onSessionReplaced, onSetAccess, onProblem }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const term = useRef<Terminal | null>(null);
@@ -58,6 +79,13 @@ export function TerminalPane({ checkout, pane, focused, onFocus, onSplit, onClos
   const touchInput = useRef<TouchInput | null>(null);
   const [state, setState] = useState<ConnState>({ kind: 'connecting' });
   const [title, setTitle] = useState('');
+  // What the socket said: the shell's origin, its access level and the `moment` it was heard,
+  // and whether the user has an unfinished line.
+  const [shell, setShell] = useState<ShellOrigin | null>(null);
+  const [heard, setHeard] = useState<Learned | null>(null);
+  // The newest level known, for what outlives a render.
+  const newest = useRef<Learned | null>(null);
+  const [lineOpen, setLineOpen] = useState(false);
   const [tip, setTip] = useState<LinkTip>(null);
   const [size, setSize] = useState({ cols: 0, rows: 0 });
   const [restartError, setRestartError] = useState<string | null>(null);
@@ -68,6 +96,9 @@ export function TerminalPane({ checkout, pane, focused, onFocus, onSplit, onClos
 
   useEffect(() => {
     const sessionId = pane.sessionId;
+    setShell(null);
+    setHeard(null);
+    setLineOpen(false);
     if (!sessionId) {
       setState({ kind: 'ended' });
       return;
@@ -124,6 +155,12 @@ export function TerminalPane({ checkout, pane, focused, onFocus, onSplit, onClos
           t.reset();
           setTitle(clampTitle(initialTitle));
         },
+        onShell: setShell,
+        onAccess: (level) => {
+          newest.current = { level, at: moment() };
+          setHeard(newest.current);
+        },
+        onUserLine: setLineOpen,
         onBytes: (d) => t.write(d),
         onState: setState,
       }, terminalTheme);
@@ -166,8 +203,10 @@ export function TerminalPane({ checkout, pane, focused, onFocus, onSplit, onClos
     };
   }, [touch, opened]);
 
+  // `state.kind`: Restart and Reattach here go away with the focus they had. An open menu or
+  // dialog keeps the keys, which would otherwise go to the shell; closing it says where focus goes.
   useEffect(() => {
-    if (focused) (touchInput.current ?? term.current)?.focus();
+    if (focused && !popupOpen()) (touchInput.current ?? term.current)?.focus();
   }, [focused, state.kind, opened, touch]);
 
   function sendExtraKey(id: ExtraKeyId) {
@@ -196,12 +235,40 @@ export function TerminalPane({ checkout, pane, focused, onFocus, onSplit, onClos
     }
   }
 
+  const origin = shell ?? listed;
+  const agentName = origin?.openedBy === 'agent' ? origin.name ?? '' : null;
+  // The newest information wins. A socket can be dead long before it closes, so a level heard
+  // gives way to any listing started after it; an older listing never replaces it.
+  const known = heard && heard.at > listedAt ? heard : listed && { level: listed.access, at: listedAt };
+  newest.current = known;
+  const access = known?.level ?? null;
+  const held = useHeldLine(lineOpen && access === 'type' && state.kind === 'running');
+  const shownTitle = title || (agentName === null ? checkoutLabel(checkout) : '');
+
+  // The answer sets no level, since it may come after a newer one: the socket and the listing
+  // bring it. The user is told unless the chosen level is the newest known, learned since the change was sent.
+  async function changeAccess(level: AccessLevel) {
+    const name = <GivenName>{agentName || shownTitle}</GivenName>;
+    const sent = moment();
+    const holds = () => newest.current?.level === level && newest.current.at > sent;
+    try {
+      const listedAfter = await onSetAccess(level);
+      if (!listedAfter && !holds()) {
+        onProblem(<>Agent access changed for {name} to “{accessLabel(level)}”, but the list of shells could not be loaded: the switch may show the old level until it is.</>);
+      }
+    } catch (e) {
+      if (holds()) return;
+      onProblem(isUnanswered(e)
+        ? `No answer${isTimeout(e) ? ' in time' : ''}. The switch shows the last confirmed level.`
+        : <>Agent access not changed for {name}{newest.current && <>: still “{accessLabel(newest.current.level)}”</>}. {e instanceof Error ? e.message : String(e)}</>);
+    }
+  }
+
   const note = stateText(state);
-  const label = title || checkoutLabel(checkout);
   return (
     <section
       className={`pane${focused ? ' pane-focused' : ''}`}
-      aria-label={`Shell: ${label}`}
+      aria-label={plainText(agentName === null ? `Shell: ${shownTitle}` : `Agent shell: ${agentName}`)}
       data-pane-id={pane.id}
       data-session-id={pane.sessionId ?? ''}
       data-state={state.kind}
@@ -210,14 +277,12 @@ export function TerminalPane({ checkout, pane, focused, onFocus, onSplit, onClos
       onFocusCapture={onFocus}
       onMouseDown={onFocus}
     >
-      <header className="pane-header">
-        <span className="pane-title" title={label}>{label}</span>
-        <span className="pane-actions">
-          <button type="button" className="icon-button" aria-label="Split side by side" title="Split side by side" onClick={() => onSplit('row')}><SplitRowIcon /></button>
-          <button type="button" className="icon-button" aria-label="Split stacked" title="Split stacked" onClick={() => onSplit('col')}><SplitColIcon /></button>
-          <button type="button" className="icon-button" aria-label="Close shell" title="Close shell" onClick={onClose}><CloseIcon /></button>
-        </span>
-      </header>
+      <PaneHeader agentName={agentName} title={shownTitle} held={held} onSplit={onSplit}
+        onClose={() => onClose(shell && { ...shell, running: !isOver(state) })}
+        access={access && (
+          <AccessSwitch key={pane.sessionId} level={access} held={held} onChange={changeAccess}
+            onFocusTerminal={() => (touchInput.current ?? term.current)?.focus()} />
+        )} />
       <div className="pane-body" ref={body}>
         <div className="pane-terminal" ref={host} />
         {note && (

@@ -1,8 +1,9 @@
+import type { ReactNode } from 'react';
 import { Modal } from './Modal';
 
 // Asks before a destructive action. Never `window.confirm`: it blocks the page and automation alike.
 export function ConfirmDialog({ title, body, confirmLabel, onConfirm, onCancel }: {
-  title: string; body: string; confirmLabel: string; onConfirm(): void; onCancel(): void;
+  title: ReactNode; body: ReactNode; confirmLabel: string; onConfirm(): void; onCancel(): void;
 }) {
   return (
     <Modal open onClose={onCancel} title={title}>

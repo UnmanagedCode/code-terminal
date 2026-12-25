@@ -9,6 +9,9 @@ export function readRoute(search = location.search): Checkout | null {
   return { project, worktree: q.get('worktree') || null };
 }
 
+// The shell an agent's link names beside the route; null without one.
+export const readShellLink = (search = location.search): string | null => new URLSearchParams(search).get('shell') || null;
+
 export function routeSearch(c: Checkout | null): string {
   if (!c) return '';
   const q = new URLSearchParams({ project: c.project });

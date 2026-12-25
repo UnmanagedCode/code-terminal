@@ -169,6 +169,81 @@ test('the attached page hears each access change once, and nothing when the leve
   s.kill();
 });
 
+const lineMessages = (client) => client.textOut().filter((m) => m.type === 'userLine');
+const types = (client, text) => client.emit('message', Buffer.from(text), true);
+
+// Invariant: a page learns on attach whether a line is open, also one typed through an earlier page.
+test('hello says whether the user has an unfinished line', async () => {
+  const { s } = newSession();
+  const first = await attached(s);
+  assert.equal(first.textOut().find((m) => m.type === 'hello').userLine, false);
+  types(first, 'half');
+  first.close(1001);
+  const second = await attached(s);
+  assert.equal(second.textOut().find((m) => m.type === 'hello').userLine, true);
+  assert.deepEqual(lineMessages(second), []);
+  s.kill();
+});
+
+// Invariant: one message per change, none while the value stays, and nothing of what was typed.
+test('the attached page hears each opening and closing of the line once, as a yes/no only', async () => {
+  const { s } = newSession();
+  const client = await attached(s);
+  for (const text of ['s', 'ecret', '\r', '\r', 'x', '\x03']) types(client, text);
+  assert.deepEqual(lineMessages(client), [true, false, true, false].map((open) => ({ type: 'userLine', open })));
+  s.kill();
+});
+
+// Invariant: one browser message gives at most one report, whatever keys are in it.
+test('a paste gives one userLine message, and one that ends as it began gives none', async () => {
+  const { s } = newSession();
+  const client = await attached(s);
+  types(client, 'ls\r');
+  assert.deepEqual(lineMessages(client), []);
+  types(client, '\x1b[200~one\rtwo\rthree\x1b[201~');
+  assert.deepEqual(lineMessages(client), [{ type: 'userLine', open: true }]);
+  s.kill();
+});
+
+// Invariant: only the user's own input moves the user's line, so an agent's half line never blocks agents or shows as the user's.
+test('what an agent types neither opens nor closes the user\'s line, with or without Enter', async () => {
+  const { s, upstream } = newSession({ reportsCommands: true });
+  const client = await attached(s);
+  const typedUpstream = () => upstream.binaryOut().toString();
+  s.type(Buffer.from('npm run'));
+  assert.equal(s.userTyping, false);
+  assert.deepEqual(lineMessages(client), []);
+  s.type(Buffer.from(' dev'));
+  assert.equal(s.userTyping, false);
+  const submitted = s.type(Buffer.from('\r'));
+  assert.equal(typedUpstream(), 'npm run dev\r');
+  // Tracked as the agent's own: nothing before it counted as the user's.
+  assert.equal(s.commands.status(s.commands.recordAt(submitted)).untracked, null);
+  assert.equal(s.userTyping, false);
+  assert.deepEqual(lineMessages(client), []);
+
+  types(client, 'half');
+  s.type(Buffer.from('\r'));
+  assert.equal(s.userTyping, true);
+  assert.deepEqual(lineMessages(client), [{ type: 'userLine', open: true }]);
+  s.kill();
+});
+
+// Invariant: a line freed by the end of a full-screen program is reported without any key.
+test('leaving full screen reports the freed line', async () => {
+  const clock = { t: 0 };
+  const { s, upstream } = newSession({ now: () => clock.t });
+  const client = await attached(s);
+  output(upstream, '\x1b[?1049h');
+  await s.flush();
+  types(client, 'q');
+  assert.deepEqual(lineMessages(client), [{ type: 'userLine', open: true }]);
+  output(upstream, '\x1b[?1049l');
+  await s.flush();
+  assert.deepEqual(lineMessages(client).at(-1), { type: 'userLine', open: false });
+  s.kill();
+});
+
 test('a flush waiting when the session is killed still resolves', async () => {
   const { s, upstream } = newSession();
   output(upstream, 'x'.repeat(100_000));

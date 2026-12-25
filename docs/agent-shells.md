@@ -17,8 +17,8 @@ Each shell has one level (`ACCESS_LEVELS`, `shared/terminal.js`), least first:
 | `type` | also type into it, and close it when an agent opened it |
 
 - **Start:** a shell the user opens (**Restart** included) is `private`; one an agent opens is `type`.
-- **Change:** only `PUT /api/sessions/:id/access` ([protocol](protocol.md#rest)). No tool changes a level. The page has no switch for it.
-- Raising a level also exposes what the shell printed before. Lowering applies to the next call, and `private` ends a wait in progress.
+- **Change:** only `PUT /api/sessions/:id/access` ([protocol](protocol.md#rest)). No tool changes a level. The page's [switch](features.md#the-access-switch) does.
+- Raising a level shares everything the shell has printed, cleared text included, back to the oldest output still kept. Lowering applies to the next call, and `private` ends a wait in progress.
 - Levels live in memory: a plugin restart loses them, with the shells.
 
 ## Scope
@@ -47,7 +47,7 @@ Declared in `conductor.plugin.json` (descriptions, input and output schemas), im
 - **`text`** may hold no control character except newline (presses Enter) and tab. **`keys`** are names (`lib/keys.js`): `Enter`, `Tab`, `Escape`, arrows, `F1`–`F12`, `Ctrl+<letter>`, `Alt+<character>`, …; an unknown name is refused with the list. Arrows, Home and End follow the program's application-cursor mode.
 - **Results** are JSON and complete. The text view (`lib/toolViews.js`) keeps the last `VIEW_MAX_CHARS` characters of a shell's text and says how many it left out.
 - For a private shell, every field of a `list_shells` entry after `link` is `null`.
-- **`link`** opens the shell's checkout in cc: `http://cc.internal/#plugin/code-terminal/?project=<p>[&worktree=<w>]&shell=<id>`.
+- **`link`** opens the shell's checkout in cc and shows the shell ([rules](protocol.md#shell-link)): `http://cc.internal/#plugin/code-terminal/?project=<p>[&worktree=<w>]&shell=<id>`.
 - **Lifetime:** a shell outlives the session that opened it. It ends with `close_shell`, the user closing its pane or tab, a plugin or cc restart, or the deletion of its worktree ([sweep](architecture.md#worktree-sweep)). If cc gives up on an `open_shell` call, the shell is closed, since nobody learned its id.
 - **Limit:** `AGENT_SHELLS_PER_CHECKOUT` (`lib/sessionManager.js`) agent-opened shells per checkout, counting ended ones and opens in progress.
 - Typing by an agent never detaches the browser.
@@ -151,7 +151,7 @@ A shell's output is also kept as plain text (`lib/outputLog.js`), addressed by *
 
 `type_shell` is refused with `USER_TYPING` while the user has an unfinished line, so an agent's text does not land in the user's half-typed line. The check and the send happen in one synchronous step.
 
-`UserLine` (`lib/userLine.js`) counts the characters on the line from what the browser sends. It keeps the count only, never the characters, and agents see only whether a line is open.
+`UserLine` (`lib/userLine.js`) counts the characters on the line from what the browser sends. It keeps the count only, never the characters, and agents see only whether a line is open. The page is told the same yes/no and [tells the user](features.md#when-your-line-blocks-agents) when their line keeps agents out.
 
 | The user sends | The line |
 |---|---|
