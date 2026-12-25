@@ -204,6 +204,11 @@ describe('hidden agent shells', () => {
     expect(p.onShowAgentShells).toHaveBeenCalledWith(1);
   });
 
+  test.each([[1, 2, '1'], [3, 1, '3'], [0, 2, '']])('with %i running and %i ended the number on the tab is “%s”', (running, ended, number) => {
+    withCount(running, ended);
+    expect(more().textContent).toBe(number);
+  });
+
   test('a tab without any has the plain button and menu, also beside one that has', () => {
     withCount(2, 0);
     const plain = screen.getByRole('button', { name: 'Actions for alpha' });

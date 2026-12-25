@@ -586,6 +586,42 @@ describe('TerminalPane', () => {
       expect(screen.getByRole('region', { name: 'Shell: npm run dev' })).toBeTruthy();
     });
 
+    // Invariant: a tooltip, where no element can hold a text apart, never carries characters that steer or break the text around them.
+    describe('the tooltips in the header', () => {
+      const raw = 'a\u202eb\u0007c\u2066d\u061ce\u200ff\u0085g';
+      const tooltip = (text: string) => [...document.querySelectorAll('.pane-header bdi')].find((e) => e.textContent === text)?.getAttribute('title');
+
+      test('of an agent\'s name has no control or direction-changing characters', async () => {
+        await attach({ ...AGENT, name: raw }, 'type');
+        expect(tooltip(raw)).toBe('abcdefg');
+        expect(tooltip('npm run dev')).toBe('npm run dev');
+      });
+
+      test.each([['the user\'s', USER], ['an agent\'s', AGENT]])('of a program\'s title has none either, in %s shell', async (_n, shell) => {
+        await attach(shell, 'type');
+        act(() => titleListener!(raw));
+        expect(tooltip(raw)).toBe('abcdefg');
+      });
+    });
+
+    // Invariant: every line gets the whole delay, also one opened after a line that brought the hint.
+    test('after a hint that has gone, a new line waits the full delay again', async () => {
+      await attach(AGENT, 'type');
+      vi.useFakeTimers();
+      try {
+        line(true);
+        wait(HELD_HINT_DELAY_MS);
+        expect(hint()).toBeTruthy();
+        line(false);
+        line(true);
+        expect(hint()).toBeNull();
+        wait(HELD_HINT_DELAY_MS - 1);
+        expect(hint()).toBeNull();
+        wait(1);
+        expect(hint()).toBeTruthy();
+      } finally { vi.useRealTimers(); }
+    });
+
     // Invariant: the hint is for a line that has kept agents out for a while: at `type` only, after the delay, gone at once.
     test('the hint and the switch\'s waiting name come only after the delay, go at once, and leave the mark', async () => {
       await attach(AGENT, 'type');
@@ -734,6 +770,43 @@ describe('TerminalPane', () => {
       act(() => handlers!.onAccess('private'));
       pick('Agents can read');
       await waitFor(() => expect(onProblem).toHaveBeenCalledTimes(1));
+    });
+
+    // Invariant: a level learned before the change was sent does not vouch for the change, even while it is the newest known.
+    // It can be: the level comes in just as the user picks it from a menu that still shows the one before.
+    test.each([
+      ['is refused', new Error('down'), /not changed for .*still “Agents can read”.*down/],
+      ['gets no answer', new TypeError('Failed to fetch'), /^No answer\./],
+    ])('a change to the level heard just before it was sent is reported when it %s', async (_n, error, text) => {
+      const change = heldChange();
+      const onProblem = vi.fn();
+      await attach(USER, 'private', { onSetAccess: change.onSetAccess, onProblem });
+      fireEvent.click(access()!);
+      const item = screen.getByRole('menuitemradio', { name: 'Agents can read' });
+      act(() => {
+        handlers!.onAccess('read');
+        item.click();
+      });
+      expect(change.onSetAccess.mock.calls).toEqual([['read']]);
+      expect(label()).toBe('Agent access: Agents can read');
+      await change.refuse(error);
+      expect(onProblem).toHaveBeenCalledTimes(1);
+      expect(render(<p data-testid="told">{onProblem.mock.calls[0][0]}</p>).getByTestId('told').textContent).toMatch(text);
+    });
+
+    // Invariant: once a listing started after the answer is there, the switch tells the truth and nothing is left to report, whatever the level.
+    test.each([
+      ['Private', 'read', 'type', 'Agents can type'],
+      ['Agents can type', 'read', 'private', 'Private'],
+    ] as const)('a successful change to %s that a listing after its answer no longer shows is not reported', async (choice, before, after, shown) => {
+      const change = heldChange();
+      const onProblem = vi.fn();
+      await attach(USER, before, { listed: row({ access: before }), onSetAccess: change.onSetAccess, onProblem });
+      pick(choice);
+      update({ listed: row({ access: after }), listedAt: moment() });
+      await change.answer(true);
+      expect(label()).toBe(`Agent access: ${shown}`);
+      expect(onProblem).not.toHaveBeenCalled();
     });
 
     // Invariant: a pane that may show the old level says so, whatever its socket does; one that heard the chosen level says nothing.

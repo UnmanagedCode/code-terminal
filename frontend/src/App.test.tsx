@@ -394,7 +394,8 @@ test('menu: ?ccProject&ccWorktree selects that checkout, opens one shell in it a
   await waitFor(() => expect(posts(calls).length).toBe(1));
   expect(JSON.parse(posts(calls)[0].init.body as string)).toMatchObject({ project: 'alpha', worktree: 'feat' });
   await waitFor(() => expect(selected('alpha/feat')).toBe(true));
-  expect(location.search).toBe('?project=alpha&worktree=feat');
+  // The URL follows in an effect, after the tab is on the page.
+  await waitFor(() => expect(location.search).toBe('?project=alpha&worktree=feat'));
 });
 
 // Invariant: project scope opens the main checkout.
@@ -434,7 +435,7 @@ test('menu: a popstate with cc params retargets without a remount, using a fresh
   await screen.findByRole('region', { name: 'pane p2' });
   expect(calls.filter((c) => c.url === 'api/projects').length).toBe(before + 1);
   expect(selected('alpha/new')).toBe(true);
-  expect(location.search).toBe('?project=alpha&worktree=new');
+  await waitFor(() => expect(location.search).toBe('?project=alpha&worktree=new'));
 });
 
 // Invariant: the latest target wins; a stale listing never retargets.
@@ -544,7 +545,9 @@ test('menu: a valid cc navigate adds exactly one history entry (the new tab), no
   const length = history.length;
   navigate('?ccProject=alpha&ccWorktree=feat');
   await screen.findByRole('region', { name: 'pane p2' });
-  expect(location.search).toBe('?project=alpha&worktree=feat');
+  await waitFor(() => expect(location.search).toBe('?project=alpha&worktree=feat'));
+  // Time for a second entry, which there must not be.
+  await settle();
   expect(history.length).toBe(length + 1);
 });
 
@@ -826,6 +829,34 @@ test('two Shows of the same shell add one pane', async () => {
   expect(screen.getAllByRole('region').length).toBe(1);
 });
 
+test('two Shows of the same shell add one pane beside those the checkout has', async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  const calls = host({ layouts: { 'api/layouts/alpha?worktree=feat': p2 }, listed: [info(S2, 1, 'feat'), agent(S3, 2, 'dev', 'feat')] });
+  const real = globalThis.fetch;
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    const answer = await real(url, init);
+    if (url === 'api/layouts/alpha?worktree=feat' && !init?.body) await gate;
+    return answer;
+  }));
+  render(<App />);
+  const show = await screen.findByRole('button', { name: 'Show' });
+  let asked = 0;
+  // Both presses come before the page has rendered the first, which takes the notice away.
+  act(() => {
+    show.click();
+    show.click();
+    asked = calls.filter((c) => c.url === 'api/layouts/alpha?worktree=feat').length;
+  });
+  expect(asked, 'each press asks for the layout').toBe(2);
+  await act(async () => { release(); });
+  await waitFor(() => expect(screen.getAllByRole('region').length).toBeGreaterThan(1));
+  await settle();
+  expect(screen.getAllByRole('region').length).toBe(2);
+  window.dispatchEvent(new Event('pagehide'));
+  expect(JSON.parse(layoutPuts(calls).at(-1)!.init.body as string).tree).toMatchObject({ kind: 'split', a: p2, b: { kind: 'pane', sessionId: S3 } });
+});
+
 // Invariant: a shown pane keeps the focus the tab switch would give the first pane.
 test('Show in another tab adds the pane beside that tab\'s panes, focused', async () => {
   const calls = host({ layouts: { 'api/layouts/alpha?worktree=feat': p2 }, listed: [info(S2, 1, 'feat'), agent(S3, 2, 'dev', 'feat')] });
@@ -863,6 +894,22 @@ test('a dismissed shell is still counted on its tab, and the menu\'s Show gives 
   fireEvent.click(screen.getByRole('menuitem', { name: 'Show 1 agent shell' }));
   await waitFor(() => expect(screen.getAllByRole('region').length).toBe(2));
   expect(screen.getByRole('button', { name: 'Actions for alpha' })).toBeTruthy();
+});
+
+// Invariant: the number on a tab is of running shells: an ended one is in the menu, not in the number.
+test.each([
+  ['one running and two ended', [agent(S3, 2, 'dev'), agent(S2, 3, 'old', null, 'exited'), agent(NEW, 4, 'older', null, 'ended')], '1', 'Show 3 agent shells (2 ended)'],
+  ['two ended', [agent(S2, 3, 'old', null, 'exited'), agent(NEW, 4, 'older', null, 'ended')], '', 'Show 2 ended agent shells'],
+])('with %s, the tab\'s number counts only running ones', async (_n, listed, number, item) => {
+  host({ layouts: { 'api/layouts/alpha': p1 }, listed: [info(S1, 1), ...listed] });
+  at('?project=alpha');
+  render(<App />);
+  await screen.findByRole('region', { name: 'pane p1' });
+  const more = screen.getByRole('button', { name: /^Actions for alpha/ });
+  fireEvent.click(more);
+  // The menu tells that the shells are known, so an absent number is not just an early look.
+  await screen.findByRole('menuitem', { name: item });
+  expect(more.textContent).toBe(number);
 });
 
 // Invariant: pressing the notice's buttons keeps focus where it is; a keyboard user is not dropped on the page's body.
@@ -962,6 +1009,7 @@ test.each<[string, PaneShell]>([
 test.each([
   ['an agent\'s running shell asks', () => json(200, { sessions: [agent(S2, 1, 'dev')] }), true],
   ['the user\'s shell closes', () => json(200, { sessions: [info(S2, 1)] }), false],
+  ['an agent\'s shell that has ended closes', () => json(200, { sessions: [agent(S2, 1, 'dev', null, 'exited')] }), false],
   ['a gone shell closes', () => json(200, { sessions: [] }), false],
   ['a failed listing asks', () => json(502, { code: 'X', error: 'down' }), true],
 ])('closing a pane before hello looks the shell up: %s', async (_n, listing, asks) => {
@@ -984,4 +1032,52 @@ test('closing a tab names the shells agents opened in it', async () => {
   render(<App />);
   fireEvent.click(await screen.findByRole('button', { name: 'Close alpha' }));
   expect((await screen.findByRole('dialog')).textContent).toContain('2 running shells will be killed. An agent opened 1 of them: “dev server”.');
+});
+
+// Invariant: when it cannot be known what a close kills, the user is asked, with nothing claimed from an older listing.
+test('closing a tab while the listing fails warns of an unknown list, and closes only once confirmed', async () => {
+  const calls = host({ layouts: { 'api/layouts/alpha': p1 }, listed: [info(S1, 1)] });
+  const real = globalThis.fetch;
+  let down = false;
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => (down && url === 'api/sessions' ? json(502, { code: 'X', error: 'down' }) : real(url, init))));
+  at('?project=alpha');
+  render(<App />);
+  await screen.findByRole('region', { name: 'pane p1' });
+  await waitFor(() => expect(listings(calls)).toBeGreaterThan(0));
+  await settle();
+  down = true;
+  fireEvent.click(screen.getByRole('button', { name: 'Close alpha' }));
+  const dialog = await screen.findByRole('dialog');
+  expect(dialog.textContent).toContain('Running shells, if any, will be killed, including ones agents opened.');
+  await settle();
+  expect(deletes(calls)).toEqual([]);
+  expect(screen.getByRole('tab', { name: 'alpha' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Kill shells and close' }));
+  await waitFor(() => expect(screen.queryByRole('tab', { name: 'alpha' })).toBeNull());
+  expect(deletes(calls)).toEqual(['api/checkouts/alpha']);
+});
+
+// Esc as the browser gives it to a modal dialog: `cancel`, then, unless that was prevented, the dialog closes.
+const pressEsc = (dialog: HTMLDialogElement) => act(() => {
+  if (dialog.dispatchEvent(new Event('cancel', { cancelable: true }))) dialog.close();
+});
+
+// Invariant: Esc is a no: the dialog goes, nothing is sent, and a later close asks again.
+test.each([
+  ['a pane', 'Close p2'],
+  ['a tab', 'Close alpha'],
+])('Esc in the dialog for closing %s closes it and sends nothing', async (_n, close) => {
+  shellOf = () => ({ openedBy: 'agent', name: 'dev server', running: true });
+  const calls = host({ layouts: { 'api/layouts/alpha': two }, listed: [info(S1, 1), agent(S2, 2, 'dev server')] });
+  at('?project=alpha');
+  render(<App />);
+  fireEvent.click(await screen.findByRole('button', { name: close }));
+  pressEsc(await screen.findByRole('dialog'));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  await settle();
+  expect(calls.filter((c) => (c.init.method ?? 'GET') !== 'GET')).toEqual([]);
+  expect(screen.getAllByRole('region').length).toBe(2);
+  expect(screen.getByRole('tab', { name: 'alpha' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: close }));
+  expect(await screen.findByRole('dialog')).toBeTruthy();
 });

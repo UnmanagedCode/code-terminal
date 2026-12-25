@@ -12,14 +12,14 @@ beforeEach(() => {
   at = { one: { left: 200, top: 50 }, two: { left: 200, top: 300 } };
   vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(VIEW.width);
   vi.spyOn(document.documentElement, 'clientHeight', 'get').mockImplementation(() => VIEW.height);
-  vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(MENU.height);
+  vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(() => MENU.height);
   vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
     const o = at[this.textContent ?? ''];
     const box = o ? { ...o, width: 100, height: 30 } : { left: 0, top: 0, ...MENU };
     return { ...box, x: box.left, y: box.top, right: box.left + box.width, bottom: box.top + box.height, toJSON() {} } as DOMRect;
   });
 });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); VIEW.height = 600; });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); VIEW.height = 600; MENU.height = 120; });
 
 function Opener({ name, checked }: { name: string; checked?: boolean }) {
   const [el, setEl] = useState<HTMLElement | null>(null);
@@ -54,6 +54,23 @@ test.each([
   at.one = { left: 220, top: 20 };
   act(() => { happen(); });
   expect(box()).toEqual({ left: 170, top: 50 });
+});
+
+// Invariant: the page's own re-render, which fires no event, never leaves an open menu behind or outside the viewport.
+test.each([
+  ['moves the opener', () => { at.one = { left: 260, top: 90 }; }, { left: 210, top: 120 }],
+  ['moves the opener to the corner', () => { at.one = { left: 380, top: 560 }; }, { left: 242, top: 440 }],
+  ['makes the menu too tall for the room below', () => { MENU.height = 200; }, { left: 150, top: 200 }],
+])('a re-render that %s moves the menu with it, inside the viewport', (_n, change, place) => {
+  at.one = { left: 200, top: 400 };
+  const { rerender } = render(<Opener name="one" />);
+  press('one');
+  expect(box()).toEqual({ left: 150, top: 430 });
+  change();
+  rerender(<Opener name="one" checked />);
+  expect(box()).toEqual(place);
+  expect(box().left + MENU.width).toBeLessThanOrEqual(VIEW.width);
+  expect(box().top + MENU.height).toBeLessThanOrEqual(VIEW.height);
 });
 
 // Invariant: a menu with no room below its opener opens above it.
