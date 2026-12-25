@@ -9,7 +9,7 @@ const withTools = (fn, opts) => async () => {
   try { await fn(h); } finally { await h.close(); }
 };
 const page = async (h, s) => {
-  const c = await attach(h.plugin.port, s.shell, { query: '&replies=backend' });
+  const c = await attach(h.plugin.port, s.shell);
   await until(() => c.text.some((m) => m.type === 'hello'), 2000, 'hello');
   return c;
 };

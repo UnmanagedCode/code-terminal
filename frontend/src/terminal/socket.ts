@@ -55,8 +55,7 @@ export function connectSession(id: string, size: () => { cols: number; rows: num
 
   function open() {
     const { cols, rows } = size();
-    // `replies=backend`: this page never answers terminal queries.
-    const url = new URL(`api/sessions/${encodeURIComponent(id)}/io?cols=${cols}&rows=${rows}&replies=backend`, location.href);
+    const url = new URL(`api/sessions/${encodeURIComponent(id)}/io?cols=${cols}&rows=${rows}`, location.href);
     url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
     const s = new WebSocket(url);
     s.binaryType = 'arraybuffer';

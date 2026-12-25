@@ -72,9 +72,7 @@ Programs ask the terminal things (device attributes, cursor position, modes, col
 
 - **Mirror:** its `onData` replies go upstream while the shell runs. It is created with `cursorBlink: true`, like the page's terminal, so mode reports match.
 - **Colours:** the mirror has no theme. `TerminalColors` handles OSC 4/10/11/12 and their resets, and replies in xterm's format from what programs set, the page's last reported colours (`FALLBACK_COLORS` before any) and xterm's default palette.
-- **The page stays silent** (`frontend/src/terminal/queryReplies.ts`) and says so with `replies=backend`. Pure queries are swallowed by parser handlers. A colour sequence can also set a colour, so xterm handles it and only its reply is dropped, only while it is being handled: a paste of the same bytes goes out.
-- **A page without `replies=backend`** answers for itself, and the mirror is silent for the output that page gets. Each output chunk is tagged with who answers when it arrives, because the mirror parses later. The backend takes over for output held for a page that left before its snapshot. A query always falls whole into one chunk's time, so a page that comes or goes in the middle of one changes nothing.
-- Not told apart: a cursor-position reply from such a page can equal Shift+F3 (`CSI 1;2R`), and then counts as a key in the [user-line rule](agent-shells.md#the-user-line-rule).
+- **The page stays silent** (`frontend/src/terminal/queryReplies.ts`). Pure queries are swallowed by parser handlers. A colour sequence can also set a colour, so xterm handles it and only its reply is dropped, only while it is being handled: a paste of the same bytes goes out.
 
 ## Worktree sweep
 

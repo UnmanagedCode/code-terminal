@@ -122,11 +122,10 @@ The manifest's `menuItems` (`Open terminal`, scopes `project` and `worktree`, pa
 - Untrusted: validated against a fresh `GET api/projects` before any other request is built; an unknown name shows the alert and changes no tab.
 - The URL is replaced (not pushed) with the `?project=&worktree=` route of the active tab before validation.
 
-## Session I/O — `GET /api/sessions/:id/io?cols=N&rows=N&replies=backend` (WebSocket)
+## Session I/O — `GET /api/sessions/:id/io?cols=N&rows=N` (WebSocket)
 
 - Order: request guard → path match → session lookup (unknown id → raw `404` before the upgrade) → attach.
 - `cols`/`rows` (optional) resize the session on attach when valid.
-- `replies=backend` is the page's promise that it never answers a program's terminal queries; the backend then does. Without it the page answers the queries in the output it receives ([architecture](architecture.md#who-answers-terminal-queries)).
 - At most one client per session. A new attach sends the previous client `{type: 'detached'}` and closes it with `4000`.
 - The browser socket's largest message is `BROWSER_MAX_PAYLOAD_BYTES` (`lib/wsGateway.js`).
 

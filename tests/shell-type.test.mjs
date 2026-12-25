@@ -21,7 +21,7 @@ function setup({ reportsCommands = true } = {}) {
   const onChange = session.onChange.bind(session);
   session.onChange = (fn) => { const off = onChange(fn); listeners++; return () => { listeners--; off(); }; };
   const page = new StubSocket();
-  session.attach(page, { repliesByBackend: true });
+  session.attach(page, {});
   const shells = new Map([[session.id, session]]);
   const tools = createTools({ manager: { get: (id) => shells.get(id) }, callers: async () => ({ conductor: true, planMode: false }), clock });
   const s = {
