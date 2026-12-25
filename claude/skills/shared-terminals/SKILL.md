@@ -23,7 +23,6 @@ No wait ends because they shared a shell or finished their unfinished line: ask 
 
 ## Waiting
 - Something that stays running (a server or watcher you start, an `ssh` login): `text` for a line that shows it is up (for `ssh`, one only the far side prints) or that it failed, plus `command: true`, so an early exit ends the wait too.
-- Inside SSH, a REPL or a nested shell: wait for the program's next prompt as `text`.
 - Longer than one call allows: call again with the same `since`, the position `type_shell` returned, not the one the wait returned.
 
 Type the next command only after the last one has finished; a wait can also end by timeout. After Ctrl+C, first wait with `quietMs: 2000`.
