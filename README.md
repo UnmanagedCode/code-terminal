@@ -13,6 +13,7 @@ A [code-conductor](https://github.com/UnmanagedCode/code-conductor) (cc) plugin:
 - On touch devices, an extra-keys bar (Esc, Tab, one-shot/lockable Ctrl and Alt, arrows, a few symbols) under each pane, and a hidden touch input that takes the typing so soft keyboards do not suggest, autocorrect, auto-space or capitalize.
 - cc agents open, read and type into shells through MCP tools, within the access level each shell has: [docs/agent-shells.md](docs/agent-shells.md).
 - A switch in each pane's header sets what agents may do with that shell, and a notice tells when an agent opened one.
+- Ships a skill that tells cc agents when and how to share a shell with the user.
 - Projects on a System without terminal support are shown disabled with cc's reason.
 
 Details: [docs/features.md](docs/features.md).
@@ -29,6 +30,7 @@ Details: [docs/features.md](docs/features.md).
 
 ```
 conductor.plugin.json   plugin manifest
+claude/                 Claude Code plugin cc loads into sessions (the shared-terminals skill)
 server.js               backend wiring
 lib/                    backend modules (guard, cc client, sessions, probe, shell launch, layouts, api, ws, agent tools)
 shell/                  shell integration installed on each System (install.sh, bashrc, zsh/)

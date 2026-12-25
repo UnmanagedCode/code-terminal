@@ -82,6 +82,7 @@ test('an unfinished user line blocks agents\' typing, before the send and for go
   const r = await h.use('main', 'type_shell', { shell: s.shell, text: 'AGENT\n' });
   assert.equal(r.code, 'USER_TYPING');
   assert.equal(r.details.shell, s.shell);
+  assert.ok(r.error.includes(r.details.link), 'the message names the shell the user has to go to');
   c.ws.close();
   await until(() => c.closed !== null, 2000, 'the page to leave');
   assert.equal((await h.use('main', 'type_shell', { shell: s.shell, text: 'AGENT\n' })).code, 'USER_TYPING', 'an abandoned line still blocks');
@@ -255,7 +256,9 @@ test('an ended shell takes no input but can still be read and closed', withTools
 test('close_shell ends an agent\'s shell and refuses one the user opened', withTools(async (h) => {
   const mine = await h.openAs('main');
   const users = await h.openAsUser('alpha', null, 'type');
-  assert.equal((await h.use('main', 'close_shell', { shell: users.shell })).code, 'SHELL_USER_OPENED');
+  const refused = await h.use('main', 'close_shell', { shell: users.shell });
+  assert.equal(refused.code, 'SHELL_USER_OPENED');
+  assert.ok(refused.error.includes(refused.details.link), 'the message names the shell the user has to close');
   assert.equal((await h.use('main', 'close_shell', { shell: mine.shell })).closed, true);
   await until(() => mine.term.closed !== null, 2000, 'the upstream to close');
   assert.equal(users.term.closed, null);

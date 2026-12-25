@@ -4,6 +4,8 @@
 
 cc agents reach the plugin's shells through typed MCP tools, so an agent and the user can work in the **same** shell: logins and sudo, dev servers, SSH, REPLs. The user decides per shell what agents may see and type. Ordinary commands stay on the agent's own Bash.
 
+The skill `code-terminal:shared-terminals` (`claude/skills/shared-terminals/SKILL.md`, declared by the manifest's `claudePlugin`) teaches agents when to share a shell, how to hand over to the user and how to wait.
+
 **Access levels guide cooperating agents. They are not a barrier against hostile local code:** any local process can call the tool endpoint and claim any session id, and can call the access route with a forged `Origin`.
 
 ## Access
@@ -122,7 +124,7 @@ A shell's output is also kept as plain text (`lib/outputLog.js`), addressed by *
 
 | Reason | When |
 |---|---|
-| `unsupported` | another login shell, or one too old; also no first prompt within `FIRST_PROMPT_MS` |
+| `unsupported` | another login shell, or one too old; also no first prompt within `FIRST_PROMPT_MS`, which holds for the moment only |
 | `program-running` | something runs at the time of typing: a program, SSH, a REPL, a nested shell |
 | `user-typed` | the user pressed a key less than `SETTLE_MS` before the agent typed, or before the prompt now showing appeared and that is less than `SETTLE_MS` ago; or submitted a line nothing answered yet (with no time limit: they may be inside a block); or typed before the agent's input finished |
 | `other-input` | the same for input of an agent; or input was already waiting at the prompt |
