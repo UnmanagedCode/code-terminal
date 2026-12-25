@@ -62,7 +62,7 @@
                       "error": { "type": ["string", "null"] }
                     }
                   },
-                  "userLine": { "type": ["boolean", "null"], "description": "Whether the user has an unfinished line, which blocks type_shell." },
+                  "userLine": { "type": ["boolean", "null"], "description": "Whether the user has typed at the shell's prompt, which blocks type_shell until they press Enter or Ctrl+C." },
                   "position": { "type": ["integer", "null"], "description": "Where its output ends now." }
                 }
               }
@@ -111,7 +111,7 @@
                 "error": { "type": ["string", "null"] }
               }
             },
-            "userLine": { "type": ["boolean", "null"], "description": "Whether the user has an unfinished line, which blocks type_shell." },
+            "userLine": { "type": ["boolean", "null"], "description": "Whether the user has typed at the shell's prompt, which blocks type_shell until they press Enter or Ctrl+C." },
             "position": { "type": ["integer", "null"], "description": "Where its output ends now." }
           }
         }

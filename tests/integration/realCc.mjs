@@ -25,7 +25,11 @@ export function attach(scratch, id, { cols = 80, rows = 24 } = {}) {
     ws.binaryType = 'nodebuffer';
     const t = {
       ws, out: '', messages: [], status: 101, closed: null,
-      send: (text) => ws.send(Buffer.from(text, 'utf8'), { binary: true }),
+      // As the page sends what the user types.
+      send: (text) => {
+        ws.send(JSON.stringify({ type: 'key' }));
+        ws.send(Buffer.from(text, 'utf8'), { binary: true });
+      },
       resize: (c, r) => ws.send(JSON.stringify({ type: 'resize', cols: c, rows: r })),
       async waitFor(pattern, ms = 15000) {
         const end = Date.now() + ms;

@@ -50,11 +50,11 @@ test('the pane sends no reply to any query a program prints, and still sends wha
   term.input(entered[0]);
   term.input(entered[1]);
   term.paste(entered[2]);
-  expect(sendInput.mock.calls.map(([d]) => d)).toEqual(entered);
+  expect(sendInput.mock.calls).toEqual(entered.map((d) => [d, true]));
 });
 
-test('a focus report caused by the same output as a colour query is sent', async () => {
+test('a focus report caused by the same output as a colour query is sent, and not as the user\'s', async () => {
   const { print } = await openPane();
   await print('\x1b]11;?\x07\x1b[?1004h');
-  expect(sendInput.mock.calls.map(([d]) => d)).toEqual([expect.stringMatching(/^\x1b\[[IO]$/)]);
+  expect(sendInput.mock.calls).toEqual([[expect.stringMatching(/^\x1b\[[IO]$/), false]]);
 });

@@ -62,21 +62,6 @@ test('positions never shift, and output that was discarded reads as missed', () 
 });
 
 // Invariant: where the last line broke is known also once that text is discarded.
-test('lastBreak is the position of the last newline, also after it was discarded', () => {
-  assert.equal(logOf('abc').lastBreak, -1);
-  assert.equal(logOf('ab\r', '\nc\r\ndef').lastBreak, 4);
-  assert.equal(logOf('ab\rc').lastBreak, 2, 'a carriage return that starts a new line');
-  const log = logOf('ab\r\n', 'x'.repeat(LOG_MAX_CHARS));
-  assert.deepEqual([log.lastBreak, log.read(2).missed], [2, true]);
-});
-
-test('lastBreak stays right however far before the kept text the line broke', () => {
-  for (const after of [0, 1, 700, 5000, LOG_MAX_CHARS]) {
-    const log = logOf('ab\r\ncd\r\n', 'y'.repeat(after), 'x'.repeat(LOG_MAX_CHARS));
-    assert.deepEqual([log.lastBreak, log.start], [5, 6 + after], `${after} characters between`);
-  }
-});
-
 test('lineAround returns the whole line, however long, and only that line', () => {
   const long = 'w'.repeat(3000);
   const log = logOf(`before\r\n${long}HIT${long}\r\nafter`);

@@ -29,8 +29,7 @@ cc is only the byte pipe: the backend owns sessions, scrollback and reattach. A 
 | `session.js` | one terminal: upstream socket, headless mirror, output log, access level, one client, agent input, state, change events, backpressure |
 | `wholeOutput.js` | cuts the output into whole characters and whole escape sequences before it reaches the mirror and the page |
 | `outputLog.js` | the output as plain text with absolute positions, bounded; reports OSC strings with their position |
-| `userLine.js` | whether the user has an unfinished line; whether input held a key press and a submitted line |
-| `commandTracker.js` | which finished commands belong to an agent's input, from the shell's marks and what was typed; no I/O, injected clock |
+| `commandTracker.js` | which finished commands belong to an agent's input, from the shell's marks and what was typed; whether the user typed at the prompt that shows; no I/O, injected clock |
 | `terminalColors.js` | answers colour queries for the mirror |
 | `sessionManager.js` | the registry and its shell ids: create (location → spec → open), get, list, kill, killCheckout, closeAll; the limit on agent-opened shells |
 | `worktreeSweep.js` | closes agent shells of deleted worktrees |
@@ -46,7 +45,7 @@ cc is only the byte pipe: the backend owns sessions, scrollback and reattach. A 
 | `keys.js` | key names → bytes |
 | `wsGateway.js` | the `io` upgrade: guard → lookup → attach |
 
-`shared/layout.js` holds the layout validator and limits, and `shared/terminal.js` the terminal limits (`SCROLLBACK_LINES`, `TITLE_MAX_CHARS`), access levels and fallback colours, and `shared/terminalInput.js` what input bytes mean (Ctrl and cursor keys, pointer and focus reports); the frontend imports the same files.
+`shared/layout.js` holds the layout validator and limits, and `shared/terminal.js` the terminal limits (`SCROLLBACK_LINES`, `TITLE_MAX_CHARS`), access levels and fallback colours, and `shared/terminalInput.js` what input bytes mean (Ctrl and cursor keys); the frontend imports the same files.
 
 ## Session lifecycle
 
@@ -56,7 +55,7 @@ cc is only the byte pipe: the backend owns sessions, scrollback and reattach. A 
 - **Mirror:** that output goes into an `@xterm/headless` terminal (`scrollback: SCROLLBACK_LINES`) with `@xterm/addon-serialize`.
 - **Output log:** the same bytes also go into an `OutputLog`, synchronously, from the shell's start and whatever its access level, so raising the level needs no copying ([positions](agent-shells.md#positions)).
 - **Agent input** goes straight upstream, in the same chunks as the browser's. It never attaches.
-- **Command tracker:** fed synchronously with the marks and new output from the log, the user's input, and agents' input. `fullScreen` is true only while the mirror has caught up with the log, so it never describes a program from before the marks.
+- **Command tracker:** fed synchronously with the marks and new output from the log, the user's key presses, and agents' input. `fullScreen` is true only while the mirror has caught up with the log, so it never describes a program from before the marks.
 - **Attach:** resize (when the attach names a size) → wait until the mirror has parsed everything written so far → send `hello`, the serialized snapshot, then the output that arrived meanwhile, then live output.
   - The snapshot carries text, colours and attributes, the cursor, the alternate screen, and the modes `@xterm/addon-serialize` writes. It does not carry the scroll region, character sets, tab stops, the saved cursor, newline mode, the colour of blank lines below the last text, or a wrap pending above the last text: a program that set one and goes on relying on it can look different in the page until it repaints.
 - **States:** `running` → `exited` (cc's `exit` message) / `failed` (cc's `failed`) / `ended` (upstream closed without a message, e.g. 1006 when cc exits; or the session was killed). A session that ended by itself stays in the registry, replayable, until it is killed; a kill (`DELETE`, closing its checkout, `close_shell`, the worktree sweep) takes it out of the registry at once.
@@ -149,6 +148,7 @@ $HOME/.local/state/code-terminal/       same shell/ and history/ on any other Sy
 | `terminal/AccessSwitch.tsx` | the access switch, its menu, and where focus goes after it |
 | `terminal/useHeldLine.ts` | true once the user's line has kept agents out for `HELD_HINT_DELAY_MS` |
 | `terminal/socket.ts` | the attach socket; the shell's origin, access level and open line; backoff reattach; reports the theme's colours on each connect; asks `GET api/sessions` whether a dropped session still exists |
+| `terminal/keyPresses.ts` | `watchKeyPresses`: whether what xterm sends was entered by the user, by the browser event being handled |
 | `terminal/queryReplies.ts` | `silenceQueryReplies`: keeps the page's xterm from answering [terminal queries](#who-answers-terminal-queries) |
 | `terminal/links.ts` | the link policy for web links and OSC 8 |
 | `terminal/keys.ts` | Ctrl+Shift+C/V |
@@ -172,7 +172,7 @@ $HOME/.local/state/code-terminal/       same shell/ and history/ on any other Sy
 | Suite | Where | Run | Notes |
 |---|---|---|---|
 | backend | `tests/*.test.mjs` | `npm run test:server` | node:test against `tests/fakeCc.mjs` (http + ws stand-in for cc, injected as `conductorUrl`); `tests/helpers.mjs` sets Host/Origin freely |
-| agent tools | `tests/{mcp-guard,tools-access,tools-shells,tool-views,shell-wait,shell-type,command-tracker,user-line,output-log,keys,query-replies,terminal-colors,worktree-sweep}.test.mjs` | in the backend suite | `toolHarness` and `callTool` (`tests/helpers.mjs`) send exactly cc's request; `tests/schemaCheck.mjs` checks results against the manifest's `outputSchema`s; clocks are injected |
+| agent tools | `tests/{mcp-guard,tools-access,tools-shells,tool-views,shell-wait,shell-type,command-tracker,output-log,keys,query-replies,terminal-colors,worktree-sweep}.test.mjs` | in the backend suite | `toolHarness` and `callTool` (`tests/helpers.mjs`) send exactly cc's request; `tests/schemaCheck.mjs` checks results against the manifest's `outputSchema`s; clocks are injected |
 | shell history | `tests/shell-history.test.mjs` | in the backend suite | real bash and zsh over pipes, temp HOME with hostile dotfiles |
 | command completion | `tests/shell-commands.test.mjs`, `tests/shell-hooks.test.mjs` | in the backend suite | real bash and zsh on a pty (`tests/fixtures/ptyBridge.py`, needs `python3`) in the real `Session`; the second compares the screen with the same shell without the integration, under the user's own hooks and options |
 | programs | `tests/programs.test.mjs`, `tests/skill-example.test.mjs` | in the backend suite | the tools (`openTools`, `tests/realShells.mjs`) on a real shell and real `more`, vim and top, each skipped when missing; the second runs the code block of the shipped skill as written |

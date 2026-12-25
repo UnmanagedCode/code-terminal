@@ -115,6 +115,17 @@ describe('connectSession', () => {
     expect(FakeSocket.all[0].sent).toHaveLength(2);
   });
 
+  // Invariant: the backend hears of a key before its bytes, and of no key when the user pressed none.
+  test('the key message goes before the bytes, and only when a key was pressed', () => {
+    const { conn } = connect();
+    const { sent } = FakeSocket.all[0];
+    sent.length = 0;
+    conn.sendInput('a', true);
+    conn.sendInput('b', false);
+    const bytes = (text: string) => new TextEncoder().encode(text);
+    expect(sent).toEqual([JSON.stringify({ type: 'key' }), bytes('a'), bytes('b')]);
+  });
+
   const hello = { type: 'hello', state: { kind: 'running' }, title: '', access: 'type', openedBy: 'agent', name: 'dev', userLine: true };
 
   // Invariant: what the switch, the mark and the hint show comes from hello and then from each message.

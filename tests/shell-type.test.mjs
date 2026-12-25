@@ -7,7 +7,7 @@ import { Session } from '../lib/session.js';
 import { QUIET_RUNNING_MS, QUIET_SETTLED_MS, STEP_BUSY_MS, STEP_QUIET_MS } from '../lib/shellType.js';
 import { VIEWS } from '../lib/toolViews.js';
 import { createTools } from '../lib/tools.js';
-import { StubSocket, fakeClock, quietLog, turns } from './helpers.mjs';
+import { StubSocket, fakeClock, pressKeys, quietLog, turns } from './helpers.mjs';
 
 const MARK = (body) => `\x1b]7717;42;${body}\x07`;
 const PROMPT = (status = 0, more = 0) => `${MARK(`P;${status};${more}`)}$ `;
@@ -29,7 +29,7 @@ function setup({ reportsCommands = true } = {}) {
     turns: () => turns(session),
     listeners: () => listeners,
     print: (text) => upstream.emit('message', Buffer.from(text), true),
-    user: (text) => page.emit('message', Buffer.from(text), true),
+    user: (text) => pressKeys(page, text),
     end: (code = 0) => upstream.emit('message', Buffer.from(JSON.stringify({ type: 'exit', code, signal: null })), false),
     // What was written to the shell, one entry per write.
     writes: () => upstream.sent.filter((m) => m.binary).map((m) => m.data.toString('utf8')),
@@ -193,7 +193,7 @@ test('whatever comes between the steps stops the rest at once, and the result sa
 test('what the terminal sends by itself is not a key press and stops nothing', async () => {
   const s = await ready();
   const w = await s.type({ steps: [step('one'), step('two')] });
-  for (const report of ['\x1b[I', '\x1b[<0;10;5M']) s.user(report);
+  for (const report of ['\x1b[I', '\x1b[<0;10;5M']) s.page.emit('message', Buffer.from(report), true);
   await s.pass(STEP_QUIET_MS);
   await s.pass(QUIET_SETTLED_MS);
   assert.deepEqual(typedOf(w.result), [2, 0, 'quiet']);

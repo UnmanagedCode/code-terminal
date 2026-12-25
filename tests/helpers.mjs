@@ -193,6 +193,14 @@ export class StubSocket extends EventEmitter {
   textOut() { return this.sent.filter((s) => !s.binary).map((s) => JSON.parse(s.data)); }
 }
 
+// What the page sends when the user presses a key, before the bytes.
+export const KEY_MESSAGE = JSON.stringify({ type: 'key' });
+// The user types `text` in the page attached through the stub `page`.
+export function pressKeys(page, text) {
+  page.emit('message', Buffer.from(KEY_MESSAGE), false);
+  page.emit('message', Buffer.from(text), true);
+}
+
 // A clock whose timers fire only when the test advances it.
 export function fakeClock() {
   let t = 0;

@@ -8,7 +8,7 @@ import { createSessionManager } from '../lib/sessionManager.js';
 import { buildSpec } from '../lib/shellLaunch.js';
 import { waitForShell } from '../lib/shellWait.js';
 import { createTools } from '../lib/tools.js';
-import { StubSocket, callTool, fakeClock, quietLog, toolHarness, turns, until } from './helpers.mjs';
+import { StubSocket, callTool, fakeClock, pressKeys, quietLog, toolHarness, turns, until } from './helpers.mjs';
 
 function setup({ reportsCommands = false } = {}) {
   const upstream = new StubSocket();
@@ -238,7 +238,7 @@ test('untracked ends the wait at once, also with a text to wait for, and when it
   const page = new StubSocket();
   s.session.attach(page, {});
   s.print(`${MARK('C')}mine\r\n`);
-  page.emit('message', Buffer.from('x\r'), true);
+  pressKeys(page, 'x\r');
   await Promise.resolve();
   assert.equal(s.w.settled, false, 'the running command is still the agent\'s');
   s.print(PROMPT(0, 1));
@@ -246,7 +246,7 @@ test('untracked ends the wait at once, also with a text to wait for, and when it
 
   const t = typedInto('a\r');
   t.session.attach(page, {});
-  page.emit('message', Buffer.from('x'), true);
+  pressKeys(page, 'x');
   assert.deepEqual(ended(await t.w.done), ['untracked', 'user-typed', []], 'without any output');
 });
 

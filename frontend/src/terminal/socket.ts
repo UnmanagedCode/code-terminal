@@ -13,14 +13,15 @@ export interface ConnHandlers {
   onShell(shell: ShellOrigin): void;
   // What agents may do with the shell; with every hello and change.
   onAccess(level: AccessLevel): void;
-  // Whether the user has an unfinished line; false while the page hears no changes.
+  // Whether the user has typed at the shell's prompt, which keeps agents from typing; false while the page hears no changes.
   onUserLine(open: boolean): void;
   onBytes(data: Uint8Array): void;
   onState(state: ConnState): void;
 }
 
 export interface Connection {
-  sendInput(data: string | Uint8Array<ArrayBuffer>): void;
+  // `pressed`: the user entered it, so it is no report the terminal sends by itself.
+  sendInput(data: string | Uint8Array<ArrayBuffer>, pressed: boolean): void;
   resize(cols: number, rows: number): void;
   // Reports the colours the backend answers colour queries with; also sent on every connect.
   sendColors(): void;
@@ -101,8 +102,10 @@ export function connectSession(id: string, size: () => { cols: number; rows: num
   h.onState({ kind: 'connecting' });
   open();
   return {
-    sendInput(data) {
-      if (ws?.readyState === WebSocket.OPEN) ws.send(typeof data === 'string' ? encoder.encode(data) : data);
+    sendInput(data, pressed) {
+      if (ws?.readyState !== WebSocket.OPEN) return;
+      if (pressed) ws.send(JSON.stringify({ type: 'key' }));
+      ws.send(typeof data === 'string' ? encoder.encode(data) : data);
     },
     resize(cols, rows) {
       if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'resize', cols, rows }));
