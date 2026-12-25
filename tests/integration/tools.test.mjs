@@ -128,6 +128,19 @@ test('one call edits a file in vim, and the skill\'s example runs through run_co
   }
 });
 
+// Invariant: through cc too, the commands typed right after a program was quit give their own exit codes.
+test('commands typed right after vim was left give their exit codes, on this machine and on a provider System', { ...opts, skip: SKIP || (which('vim') ? false : 'vim is not on PATH') }, async () => {
+  for (const [who, target] of [['main', {}], ['conductor', { project: 'remote1' }]]) {
+    const { shell } = await open(who, { name: 'quits', ...target });
+    await use(who, 'type_shell', { shell, steps: [{ text: 'vim\n', quietMs: 500 }, { keys: ['Escape'] }, { text: ':qa!\n' }] });
+    for (const exitCode of [3, 4]) {
+      const r = await use(who, 'type_shell', { shell, text: `(exit ${exitCode})\n`, quietMs: 20_000 });
+      assert.deepEqual([r.reason, r.commands.map((c) => c.exitCode)], ['command', [exitCode]], JSON.stringify(r));
+    }
+    assert.equal((await use(who, 'close_shell', { shell })).closed, true);
+  }
+});
+
 test('the user\'s half line blocks an agent, in a real shell and a real browser socket', opts, async () => {
   const { shell } = await open('main', { name: 'shared' });
   const page = await attach(scratch, shell);

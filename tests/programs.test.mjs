@@ -11,8 +11,8 @@ import { SHELLS, openTools, skipWithout, which } from './realShells.mjs';
 const sinceShown = (r) => Number(/^.*, since (\d+)/.exec(VIEWS.type_shell(r))?.[1]);
 
 for (const name of Object.keys(SHELLS)) {
-  const it = (what, fn, { skip = false } = {}) => test(`${name}: ${what}`, { skip }, async () => {
-    const s = await openTools(name);
+  const it = (what, fn, { skip = false, still = false } = {}) => test(`${name}: ${what}`, { skip }, async () => {
+    const s = await openTools(name, { still });
     try { await fn(s); } finally { s.close(); }
   });
   const needs = (bin) => ({ skip: which(bin) ? false : `${bin} is not on PATH` });
@@ -131,6 +131,28 @@ for (const name of Object.keys(SHELLS)) {
       assert.equal(fs.readFileSync(file, 'utf8'), 'first\nAbove\nlast!\n', r.text);
       assert.deepEqual([r.view, r.fullScreen, r.commands.map((c) => c.exitCode)], ['screen', false, [0]]);
     }, needs('vim'));
+
+    // Invariant: a command typed right after an agent quit a program gives its own exit code, whatever keys quit it, and so do the ones after it.
+    const VIM = { text: 'vim notes.md\n', quietMs: 500 };
+    const READ_LINE = { text: "printf '\\033[?1049h'; read x; printf '\\033[?1049l'\n" };
+    const READ_KEYS = { text: "printf '\\033[?1049h'; stty -icanon -echo -icrnl; dd bs=1 count=3 >/dev/null 2>&1; stty sane; printf '\\033[?1049l'\n" };
+    for (const [how, bin, calls] of [
+      ['vim with :qa!', 'vim', [[VIM], [{ text: ':qa!\n' }]]],
+      ['vim with Escape and :wq in one call', 'vim', [[VIM, { text: 'ihello', keys: ['Escape'] }, { text: ':wq\n' }]]],
+      ['vim with Escape and :wq in calls of their own', 'vim', [[VIM], [{ text: 'ihello' }], [{ keys: ['Escape'] }], [{ text: ':wq\n' }]]],
+      ['a program with Enter', 'sh', [[READ_LINE], [{ keys: ['Enter'] }]]],
+      ['a menu with an arrow and Enter', 'sh', [[READ_LINE], [{ keys: ['Down', 'Enter'] }]]],
+      ['an editor with Ctrl+X, y and Enter', 'stty', [[READ_KEYS], [{ keys: ['Ctrl+X'] }, { text: 'y' }, { keys: ['Enter'] }]]],
+    ]) {
+      it(`commands typed right after an agent quit ${how} give their exit codes`, async (s) => {
+        for (const steps of calls) await s.use('type_shell', { steps });
+        assert.equal(s.session.fullScreen, false);
+        for (const [steps, exitCode] of [[['(exit 3)\n'], 3], [['(exit 3)\n'], 3], [['(exit 4)', '\n'], 4], [['false\n'], 1]]) {
+          const r = await s.use('type_shell', { steps: steps.map((text, i) => ({ text, ...(i === steps.length - 1 ? { quietMs: 10_000 } : {}) })) });
+          assert.deepEqual([r.reason, r.untracked, r.commands.map((c) => c.exitCode)], ['command', null, [exitCode]], JSON.stringify(steps));
+        }
+      }, { ...needs(bin), still: true });
+    }
 
     it('top, which never goes full-screen, gives its screen', async (s) => {
       const r = await s.use('type_shell', { text: 'top\n' });

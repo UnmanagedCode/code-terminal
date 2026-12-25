@@ -2,9 +2,11 @@
 // shipped integration, in the real `Session`.
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { SETTLE_MS } from '../lib/commandTracker.js';
 import { until } from './helpers.mjs';
-import { SHELLS, openShell, skipWithout } from './realShells.mjs';
+import { SHELLS, makeHome, openShell, promptRc, skipWithout } from './realShells.mjs';
 
 // A program that prints `on` once it runs. bash itself can lose a Ctrl+C that
 // comes between two commands of a line, so the shell must not print the sign to press it.
@@ -57,7 +59,6 @@ for (const name of Object.keys(SHELLS)) {
       const [reason, , [[code]]] = await s.wait(a);
       assert.deepEqual([reason, code], ['command', 130]);
       await s.prompt(a);
-      s.skip(SETTLE_MS);
       const b = s.agent(`${SLEEPER}\r`);
       await s.shows('\non\n', b);
       s.agent('\x1a');
@@ -110,7 +111,6 @@ for (const name of Object.keys(SHELLS)) {
         const [reason, , commands] = await s.wait(at);
         assert.deepEqual([reason, commands.length, commands[0][0]], ['command', 1, 6], start);
         await s.prompt(at);
-        s.skip(SETTLE_MS);
       }
     });
 
@@ -123,9 +123,33 @@ for (const name of Object.keys(SHELLS)) {
       await s.prompt(at);
       const [reason, , [[code]]] = await s.wait(at);
       assert.deepEqual([reason, code], ['command', null]);
-      s.skip(SETTLE_MS);
       assert.deepEqual(await s.wait(s.agent('echo ok\r')), one(0, 'ok\n'));
     });
+
+    // Invariant: the shell reports a line typed ahead as waiting, also when a program that read single keys left it, and the next command never gets its result.
+    for (const [what, program] of [['a program', 'sleep .3'], ['a program that reads single keys', 'stty -icanon -echo; sleep .3; stty sane']]) {
+      test(`${name}: a line typed ahead of ${what} is not the next command`, async () => {
+        // A hook after the shell's own holds the prompt between its mark and the waiting line.
+        const hook = 'while [ -e ~/held ]; do sleep .01; done';
+        const s = await openShell(name, { home: makeHome(name, promptRc(name, name === 'bash' ? `PROMPT_COMMAND='${hook}'\n` : `precmd_functions=(hold)\nhold() { ${hook} }\n`)) });
+        const held = path.join(s.home, 'held');
+        try {
+          const at = s.agent(`echo on; ${program}\r`);
+          await s.shows('\non\n', at);
+          fs.writeFileSync(held, '');
+          const ahead = s.agent('(exit 5)\r');
+          const before = s.raw.length;
+          await until(() => /;P;\d+;\d\x07/.test(s.raw.slice(before)), 10_000, 'the prompt mark');
+          const next = s.agent('(exit 7)\r');
+          fs.rmSync(held);
+          assert.deepEqual(await s.wait(next), ['untracked', 'other-input', []]);
+          assert.deepEqual((await s.wait(ahead))[2], []);
+          assert.deepEqual((await s.wait(at))[2].map((c) => c[0]), [0]);
+          await until(() => /;P;7;0\x07[^]*PR> /.test(s.raw.slice(before)), 10_000, 'the prompt after both');
+          assert.deepEqual(await s.wait(s.agent('(exit 8)\r')), one(8, ''));
+        } finally { s.close(); }
+      });
+    }
 
     // bash prints no mark for it, zsh a prompt mark.
     it('a failed history expansion ran nothing', async (s) => {

@@ -8,6 +8,7 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { CommandTracker } from '../lib/commandTracker.js';
 import { Session } from '../lib/session.js';
 import { buildSpec } from '../lib/shellLaunch.js';
 import { waitForShell } from '../lib/shellWait.js';
@@ -91,12 +92,17 @@ export function promptRc(name, more = '') {
 
 // A real shell in the real `Session`, with an agent and an attached page to type into it.
 // `s.skip(ms)` moves the session's clock ahead, so that input settles without a real delay.
-export async function openShell(name, { home = makeHome(name, promptRc(name)), shell = SHELLS[name].path, extra, launch = launchOf(shell, home, extra), lag = 0, ready = true } = {}) {
+// `still`: the tracker's clock moves by `s.skip` alone, so time ends no doubt however slow the machine is.
+export async function openShell(name, { home = makeHome(name, promptRc(name)), shell = SHELLS[name].path, extra, launch = launchOf(shell, home, extra), lag = 0, ready = true, still = false } = {}) {
   let skipped = 0;
   const now = () => performance.now() + skipped;
   const clock = { now, setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (t) => clearTimeout(t) };
   const upstream = lag ? new LaggingSocket(launch, lag) : new PtySocket(launch);
   const session = new Session({ id: 's', ordinal: 1, project: 'p', worktree: null, upstream, cols: 80, rows: 24, log: quietLog, openedBy: 'agent', reportsCommands: true, now });
+  if (still) {
+    const start = performance.now();
+    session.commands = new CommandTracker({ reportsCommands: true, now: () => start + skipped, lastBreak: () => session.output.lastBreak });
+  }
   const page = new StubSocket();
   session.attach(page, { repliesByBackend: true });
   const s = {
