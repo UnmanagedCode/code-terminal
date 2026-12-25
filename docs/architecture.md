@@ -135,7 +135,6 @@ $HOME/.local/state/code-terminal/       same shell/ and history/ on any other Sy
 | `agents/AgentMark.tsx` | the violet chip (`--agent` in `index.css`) |
 | `GivenName.tsx` | a shell's name or title inside one of the page's sentences, set apart as one unit |
 | `moment.ts` | the page-wide counter that tells which of two things came first |
-| `untrusted.ts` | `plainText`: agents' and programs' text for attributes and accessible names |
 | `tabs/useTabShortcuts.ts` | Ctrl/⌘+digit on `window` in the capture phase, swallowing the key: xterm turns Ctrl+2…8 into control bytes and stops the event, so a bubbling listener never sees it inside a terminal |
 | `picker/CheckoutPicker.tsx` | grouping, filter, availability, live counts |
 | `dialog/Modal.tsx`, `ConfirmDialog.tsx` | native `<dialog>` wrapper; the destructive confirm |

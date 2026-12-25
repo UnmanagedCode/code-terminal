@@ -572,11 +572,13 @@ describe('TerminalPane', () => {
 
     // Invariant: an agent's shell is told from the user's by its mark and label, and its texts are never markup.
     test('an agent\'s pane has the mark, its name and the title as text; a user\'s pane has no mark', async () => {
-      const name = '<b>dev</b>\u202e';
+      const name = '<b>dev</b>';
       await attach({ ...AGENT, name }, 'type');
       expect(mark()).toBeTruthy();
-      expect(screen.getByText(name).tagName).toBe('BDI');
-      expect(screen.getByText('npm run dev').tagName).toBe('BDI');
+      for (const text of [name, 'npm run dev']) {
+        expect(screen.getByText(text).tagName).toBe('BDI');
+        expect(screen.getByText(text).getAttribute('title')).toBe(text);
+      }
       expect(document.querySelector('.pane-header b')).toBeNull();
       expect(screen.getByRole('region', { name: 'Agent shell: <b>dev</b>' })).toBeTruthy();
       cleanup();
@@ -584,24 +586,6 @@ describe('TerminalPane', () => {
       await attach(USER, 'private');
       expect(mark()).toBeNull();
       expect(screen.getByRole('region', { name: 'Shell: npm run dev' })).toBeTruthy();
-    });
-
-    // Invariant: a tooltip, where no element can hold a text apart, never carries characters that steer or break the text around them.
-    describe('the tooltips in the header', () => {
-      const raw = 'a\u202eb\u0007c\u2066d\u061ce\u200ff\u0085g';
-      const tooltip = (text: string) => [...document.querySelectorAll('.pane-header bdi')].find((e) => e.textContent === text)?.getAttribute('title');
-
-      test('of an agent\'s name has no control or direction-changing characters', async () => {
-        await attach({ ...AGENT, name: raw }, 'type');
-        expect(tooltip(raw)).toBe('abcdefg');
-        expect(tooltip('npm run dev')).toBe('npm run dev');
-      });
-
-      test.each([['the user\'s', USER], ['an agent\'s', AGENT]])('of a program\'s title has none either, in %s shell', async (_n, shell) => {
-        await attach(shell, 'type');
-        act(() => titleListener!(raw));
-        expect(tooltip(raw)).toBe('abcdefg');
-      });
     });
 
     // Invariant: every line gets the whole delay, also one opened after a line that brought the hint.

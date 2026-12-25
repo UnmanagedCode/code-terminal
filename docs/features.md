@@ -190,5 +190,5 @@ cc agents can open shells and work in them with you, and can use your own shells
 ## Security decisions
 
 - Not loaded: xterm's clipboard addon (OSC 52 cannot write the clipboard), image addon, WebGL addon, ligatures addon; xterm's `windowOptions` stay off.
-- Titles, agents' shell names, cc reasons and errors render as text, never markup. Names and titles sit in `<bdi>`; inside a sentence of the page (notice, alert, dialog) they are set apart by weight and background (`frontend/src/GivenName.tsx`), so quotes or separators in them cannot pass for the page's; attributes get them without direction-changing characters (`frontend/src/untrusted.ts`).
+- Titles, agents' shell names, cc reasons and errors render as text, never markup. Names and titles sit in `<bdi>`; inside a sentence of the page (notice, alert, dialog) they are set apart by weight and background (`frontend/src/GivenName.tsx`), so quotes or separators in them cannot pass for the page's.
 - The request guard and CSP: [protocol](protocol.md#request-guard).

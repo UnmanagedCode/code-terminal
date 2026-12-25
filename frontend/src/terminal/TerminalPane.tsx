@@ -11,7 +11,6 @@ import { checkoutLabel, type Checkout } from '../checkout';
 import { GivenName } from '../GivenName';
 import type { Pane, SplitDir } from '../layout/tree';
 import { moment } from '../moment';
-import { plainText } from '../untrusted';
 import { AccessSwitch, accessLabel } from './AccessSwitch';
 import { ExtraKeys } from './ExtraKeysBar';
 import { keySequence, Modifiers, type ExtraKeyId } from './extraKeys';
@@ -267,7 +266,7 @@ export function TerminalPane({ checkout, pane, listed, listedAt, focused, onFocu
   return (
     <section
       className={`pane${focused ? ' pane-focused' : ''}`}
-      aria-label={plainText(agentName === null ? `Shell: ${shownTitle}` : `Agent shell: ${agentName}`)}
+      aria-label={agentName === null ? `Shell: ${shownTitle}` : `Agent shell: ${agentName}`}
       data-pane-id={pane.id}
       data-session-id={pane.sessionId ?? ''}
       data-state={state.kind}
