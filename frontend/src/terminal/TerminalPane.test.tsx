@@ -47,6 +47,7 @@ vi.mock('./socket', () => ({
 }));
 
 const { TerminalPane } = await import('./TerminalPane');
+const { moment } = await import('../moment');
 const { TabMenu } = await import('../tabs/TabMenu');
 const { ConfirmDialog } = await import('../dialog/ConfirmDialog');
 const { EXTRA_KEYS } = await import('./extraKeys');
@@ -94,9 +95,14 @@ const row = (o: Partial<SessionInfo> = {}): SessionInfo => ({
   access: 'private', openedBy: 'user', name: null, ...o,
 });
 
+// Gives the last rendered pane other props.
+let update: (now: Partial<React.ComponentProps<typeof TerminalPane>>) => void;
+
 function renderPane(onSessionReplaced = vi.fn(), onFocus: () => void = () => {}, more: Partial<React.ComponentProps<typeof TerminalPane>> = {}) {
-  render(<TerminalPane checkout={{ project: 'alpha', worktree: 'feature' }} pane={pane} listed={null} focused onFocus={onFocus} onSplit={() => {}} onClose={() => {}}
-    onSessionReplaced={onSessionReplaced} onSetAccess={async () => true} onProblem={() => {}} {...more} />);
+  const element = (now: typeof more) => <TerminalPane checkout={{ project: 'alpha', worktree: 'feature' }} pane={pane} listed={null} listedAt={0} focused onFocus={onFocus} onSplit={() => {}} onClose={() => {}}
+    onSessionReplaced={onSessionReplaced} onSetAccess={async () => true} onProblem={() => {}} {...more} {...now} />;
+  const { rerender } = render(element({}));
+  update = (now) => rerender(element(now));
   return onSessionReplaced;
 }
 
@@ -519,15 +525,49 @@ describe('TerminalPane', () => {
     const line = (open: boolean) => act(() => handlers!.onUserLine(open));
     const wait = (ms: number) => act(() => { vi.advanceTimersByTime(ms); });
 
-    // Invariant: the socket's level is shown while it is heard, the listing's otherwise, and none is made up.
-    test('a detached pane shows the listed level, an attached one the socket\'s, and an unknown shell no switch', async () => {
-      await attach(USER, 'type', { listed: row({ access: 'read' }) });
-      expect(access()?.getAttribute('aria-label')).toBe('Agent access: Agents can type');
-      act(() => { handlers!.onAccess(null); handlers!.onState({ kind: 'detached' }); });
-      expect(access()?.getAttribute('aria-label')).toBe('Agent access: Agents can read');
-      cleanup();
+    // Invariant: the newest information wins, whatever the socket's state: a listing started after a level was heard replaces it.
+    test.each<ConnState>([{ kind: 'running' }, { kind: 'reconnecting' }, { kind: 'detached' }])('a listing started after the level was heard corrects it ($kind)', async (state) => {
+      await attach(USER, 'private', { listed: row() });
+      act(() => handlers!.onState(state));
+      update({ listed: row({ access: 'type' }), listedAt: moment() });
+      expect(label()).toBe('Agent access: Agents can type');
+      if (state.kind !== 'running') return;
+      act(() => handlers!.onAccess('read'));
+      expect(label()).toBe('Agent access: Agents can read');
+    });
+
+    // Invariant: a listing started before a level was heard never replaces it, however late it arrives and whether or not the socket is still open.
+    test.each<ConnState>([{ kind: 'running' }, { kind: 'reconnecting' }, { kind: 'detached' }])('a listing started before the level was heard does not replace it ($kind)', async (state) => {
+      await attach(USER, 'private', { listed: row() });
+      const started = moment();
+      act(() => handlers!.onAccess('type'));
+      act(() => handlers!.onState(state));
+      update({ listed: row({ access: 'private' }), listedAt: started });
+      expect(label()).toBe('Agent access: Agents can type');
+    });
+
+    // Invariant: no level is made up: none before anything is known, and none once a newer listing lacks the shell.
+    test('a shell nothing is known of, or that a newer listing lacks, has no switch', async () => {
       renderPane();
       expect(access()).toBeNull();
+      cleanup();
+      handlers = null;
+      await attach(USER, 'type', { listed: row({ access: 'type' }) });
+      expect(access()).toBeTruthy();
+      update({ listed: null, listedAt: moment() });
+      expect(access()).toBeNull();
+    });
+
+    // Invariant: a change made over a dead socket shows with the next listing, not only when the socket closes.
+    test('a change whose level is never heard shows once it is listed', async () => {
+      const onProblem = vi.fn();
+      const change = heldChange();
+      await attach(USER, 'private', { listed: row(), onSetAccess: change.onSetAccess, onProblem });
+      pick('Agents can read');
+      update({ listed: row({ access: 'read' }), listedAt: moment() });
+      await change.answer(true);
+      expect(label()).toBe('Agent access: Agents can read');
+      expect(onProblem).not.toHaveBeenCalled();
     });
 
     // Invariant: an agent's shell is told from the user's by its mark and label, and its texts are never markup.
@@ -582,6 +622,7 @@ describe('TerminalPane', () => {
     test.each([
       ['a refusal', new Error('no such session'), /not changed for .*npm run dev.*still “Private”.*no such session/],
       ['a timeout', new DOMException('late', 'TimeoutError'), /No answer in time/],
+      ['a lost answer', new TypeError('Failed to fetch'), /^No answer\. The switch shows the last confirmed level/],
     ])('after %s the old level stays and the problem is told', async (_n, error, text) => {
       const onProblem = vi.fn();
       await attach(USER, 'private', { onSetAccess: () => Promise.reject(error), onProblem });
@@ -633,17 +674,51 @@ describe('TerminalPane', () => {
       expect(label()).toBe('Agent access: Agents can type');
     });
 
-    // Invariant: a detached pane does not keep showing the old level without a word; an attached one needs no listing.
-    test.each([[true, 1], [false, 0]])('a change whose listing failed is told when detached (%s)', async (detached, told) => {
+    // Invariant: a pane that has learned that the chosen level holds reports nothing, though the answer was lost or refused.
+    test.each([
+      ['heard', new TypeError('Failed to fetch')],
+      ['heard', new Error('bad gateway')],
+      ['listed', new TypeError('Failed to fetch')],
+    ])('a change applied and %s, whose answer fails, is not reported', async (how, error) => {
+      const change = heldChange();
+      const onProblem = vi.fn();
+      await attach(USER, 'private', { listed: row(), onSetAccess: change.onSetAccess, onProblem });
+      pick('Agents can read');
+      if (how === 'heard') act(() => handlers!.onAccess('read'));
+      else update({ listed: row({ access: 'read' }), listedAt: moment() });
+      await change.refuse(error);
+      expect(label()).toBe('Agent access: Agents can read');
+      expect(onProblem).not.toHaveBeenCalled();
+    });
+
+    // Invariant: what was learned before the change was sent says nothing about it.
+    test('the chosen level heard only before the change does not hide a refusal', async () => {
+      const onProblem = vi.fn();
+      await attach(USER, 'read', { onSetAccess: () => Promise.reject(new Error('down')), onProblem });
+      act(() => handlers!.onAccess('private'));
+      pick('Agents can read');
+      await waitFor(() => expect(onProblem).toHaveBeenCalledTimes(1));
+    });
+
+    // Invariant: a pane that may show the old level says so, whatever its socket does; one that heard the chosen level says nothing.
+    test.each<[string, ConnState['kind'], boolean, number]>([
+      ['detached all along', 'detached', false, 1],
+      ['attached, not heard, its socket closing just then', 'reconnecting', false, 1],
+      ['attached, not heard, its socket seeming open', 'running', false, 1],
+      ['attached, heard, its socket closing just then', 'reconnecting', true, 0],
+      ['attached and heard', 'running', true, 0],
+    ])('a change whose listing failed: %s', async (_n, kind, heard, told) => {
       const change = heldChange();
       const onProblem = vi.fn();
       await attach(USER, 'type', { listed: row({ access: 'type' }), onSetAccess: change.onSetAccess, onProblem });
-      if (detached) act(() => { handlers!.onAccess(null); handlers!.onState({ kind: 'detached' }); });
+      if (kind === 'detached') act(() => handlers!.onState({ kind }));
       pick('Private');
-      if (!detached) act(() => handlers!.onAccess('private'));
+      if (heard) act(() => handlers!.onAccess('private'));
+      if (kind === 'reconnecting') act(() => handlers!.onState({ kind }));
       await change.answer(false);
+      expect(label()).toBe(`Agent access: ${heard ? 'Private' : 'Agents can type'}`);
       expect(onProblem).toHaveBeenCalledTimes(told);
-      if (detached) expect(render(<p data-testid="told">{onProblem.mock.calls[0][0]}</p>).getByTestId('told').textContent).toMatch(/changed for .* to “Private”.*may show the old level/);
+      if (told) expect(render(<p data-testid="told">{onProblem.mock.calls[0][0]}</p>).getByTestId('told').textContent).toMatch(/changed for .* to “Private”.*may show the old level/);
     });
 
     // Invariant: a name or title in the alert is one element of its own, whatever quotes or separators it holds.

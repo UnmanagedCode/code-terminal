@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import type { AccessLevel } from '../../../shared/terminal.js';
 import { isTimeout } from '../api';
+import { moment } from '../moment';
 import { useSessions } from './useSessions';
 
 const row = (access: AccessLevel) => ({ id: 's1', ordinal: 1, project: 'alpha', worktree: null, state: { kind: 'running' }, title: '', access, openedBy: 'user', name: null });
@@ -63,6 +64,36 @@ test('a confirmed change whose listing fails says so, and the next good listing 
   act(() => { void hook().refresh(); });
   await listings[1]('read');
   expect(level()).toBe('read');
+});
+
+// Invariant: when the list holds a listing started after the change, its own listing failing is no matter.
+test('a change whose own listing fails after a newer one was accepted is not told as unlisted', async () => {
+  const { level, hook } = await start();
+  let failOwn!: () => void;
+  const real = globalThis.fetch;
+  vi.stubGlobal('fetch', vi.fn((url: string, init: RequestInit = {}) => {
+    if (init.method === 'PUT') return real(url, init);
+    vi.stubGlobal('fetch', real);
+    return new Promise<Response>((_resolve, reject) => { failOwn = () => reject(new TypeError('Failed to fetch')); });
+  }));
+  let got: boolean | null = null;
+  await act(async () => { void hook().setAccess('s1', 'read').then((l) => { got = l; }); });
+  act(() => { void hook().refresh(); });
+  await listings[1]('read');
+  await act(async () => failOwn());
+  expect(got).toBe(true);
+  expect(level()).toBe('read');
+});
+
+// Invariant: a listing is stamped with the moment it was asked for, not the one it arrived.
+test('listedAt is when the accepted listing started', async () => {
+  const { hook } = await start();
+  const before = moment();
+  act(() => { void hook().refresh(); });
+  const after = moment();
+  await listings[1]('read');
+  expect(hook().listedAt).toBeGreaterThan(before);
+  expect(hook().listedAt).toBeLessThan(after);
 });
 
 // Invariant: a change the backend did not confirm rejects, says whether it timed out, and shows no other level.

@@ -133,6 +133,7 @@ $HOME/.local/state/code-terminal/       same shell/ and history/ on any other Sy
 | `agents/useAgentShells.ts`, `AgentNotice.tsx` | which agent shells no pane shows: the one to announce, dismissals, those of a checkout (only once its layout is known); the notice row |
 | `agents/AgentMark.tsx` | the violet chip (`--agent` in `index.css`) |
 | `GivenName.tsx` | a shell's name or title inside one of the page's sentences, set apart as one unit |
+| `moment.ts` | the page-wide counter that tells which of two things came first |
 | `untrusted.ts` | `plainText`: agents' and programs' text for attributes and accessible names |
 | `tabs/useTabShortcuts.ts` | Ctrl/⌘+digit on `window` in the capture phase, swallowing the key: xterm turns Ctrl+2…8 into control bytes and stops the event, so a bubbling listener never sees it inside a terminal |
 | `picker/CheckoutPicker.tsx` | grouping, filter, availability, live counts |
@@ -159,7 +160,12 @@ $HOME/.local/state/code-terminal/       same shell/ and history/ on any other Sy
 | `terminal/ExtraKeysBar.tsx` | the bar; `pointerdown` is prevented so focus stays, the action fires on `click` |
 | `terminal/theme.ts` | host tokens → hex via a one-pixel canvas (xterm cannot parse oklch); follows theme flips |
 
-**The access level a pane shows** is what its socket last said (`hello`, `access`), else the `access` of the shell's row in the poll, else none. A closed socket clears the first, since changes then go unheard. A change goes through `PUT api/sessions/:id/access` whose answer sets no level: the socket's `access` message comes before it, and a newer one may too. `setAccess` then fetches the listing for a detached pane, and tells whether that worked.
+**The access level a pane shows** is the newest information it has, whatever the state of its socket, which can be dead long before it closes:
+
+- `moment()` (`moment.ts`), a counter, stamps every level heard over the socket (`hello`, `access`) and the start of every `GET api/sessions`.
+- The level heard last is shown until a listing started after it is accepted; then that listing's `access` is, or no switch when it lacks the shell. A listing started earlier never replaces a level heard. So a wrong level lasts until the next good listing at most.
+- The answer to `PUT api/sessions/:id/access` sets no level, since it may arrive after a newer one. `setAccess` fetches the listing after it.
+- An alert follows a change only when the pane has neither heard nor seen listed the chosen level since the change was sent, and the change failed or no listing started after its answer has arrived.
 
 ## Tests
 
@@ -178,5 +184,6 @@ $HOME/.local/state/code-terminal/       same shell/ and history/ on any other Sy
 - **Phone test page:** `harness/mobile-input/` (own `vite.config.ts`, output `dist/` ignored) is built and published by hand to try soft-keyboard changes on a device; it is not run in CI. `touchInput.test.ts` drives the real `@xterm/xterm` under happy-dom with fake timers and replays steps of a real SwiftKey capture (`frontend/src/terminal/fixtures/swiftkey-capture-log.txt`, parsed by `parseCaptureLog` in `harness/mobile-input/captureLog.ts`, dispatched by `replayStep` in `frontend/src/test/replay.ts`); the scroll page (`scroll.html`) is checked on the device too (`touchScroll.test.ts` spies on `scrollLines` because happy-dom has no layout); the capture page's report is built by `buildReport` (same file, tested in `captureLog.test.ts`).
 - **Scratch cc** (`harness/scratch-cc.mjs`): `git clone --no-hardlinks` of `$CC_PROJECTS_ROOT/code-conductor`, checked out at `CC_COMMIT` (which must understand every manifest key the plugin uses: cc rejects unknown top-level keys; it must also support typed plugin tools (`mcp.tools` with `outputSchema`) and pass `CONDUCTOR_PLUGIN_DATA_DIR`; the scratch's value is `scratch.dataDir`), `node_modules` symlinked; started by its `scripts/run-isolated.sh` with a free port, its own root and a temp `HOME` in a sanitized environment; this worktree's tracked and unignored files copied into a fresh repo, built, adopted, enabled and started; projects `alpha` and `beta` created. `createWorktree` makes a worktree through cc's MCP `create_worktree`. `startSession` starts a session through `POST /api/instances`, on cc's `tests/fake-claude.mjs` (`CLAUDE_BIN`), never a real CLI; cc starts it in plan mode unless `mode` says otherwise. `useTool` calls a plugin tool through cc as that session. `addProviderProject` registers a System launched with cc's `referenceProvider.ts` (optionally `--no-pty`). Teardown stops the plugin and kills only the cc pid whose `/proc` cwd and environment prove it is the scratch one (or, once cc is gone, the plugin process group whose cwd is the scratch copy). `KEEP_SCRATCH=1` keeps the temp dir.
 - **Manifest:** `tests/manifest.test.mjs` pins `menuItems` and that the declared tools are the ones the backend runs; the real-cc test `tests/integration/local.test.mjs` has cc's own validator accept the manifest. The `menu` scenario clicks cc's real row menus and checks the frame is not reloaded.
+- **Shells between scenarios:** `run.mjs` closes every shell after each scenario, since they share one scratch cc and its limit on open terminals.
 - **Agent scenarios:** `harness/playwright/agents.mjs` measures the header against the design's widths (`assertVariant`) and computes contrast from the painted colours.
 - **Mutation:** `harness/mutation/` routes cover `tests/**/*.test.mjs` and `frontend/src/**/*.test.ts(x)`; the real-cc files skip there.

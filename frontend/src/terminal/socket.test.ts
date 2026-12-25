@@ -140,11 +140,11 @@ describe('connectSession', () => {
   });
 
   // Invariant: a page that no longer hears changes claims no level and no open line.
-  test.each([4000, 4001, 1006])('a socket closed with %i clears the level and the open line', (code) => {
+  test.each([4000, 4001, 1006])('a socket closed with %i keeps the level and clears the open line', (code) => {
     const { levels, lines, hear } = connect();
     hear(hello);
     FakeSocket.all[0].drop(code);
-    expect(levels).toEqual(['type', null]);
+    expect(levels).toEqual(['type']);
     expect(lines).toEqual([true, false]);
   });
 });

@@ -47,7 +47,7 @@ export function App() {
   const isOpen = useCallback((c: Checkout) => tabsRef.current.open.some((t) => sameCheckout(t, c)), [tabsRef]);
   const layouts = useLayouts(isOpen, report);
   const { ensureLayout, mutate } = layouts;
-  const { sessions, refresh: refreshSessions, setAccess, kill, markKilled, isKilled } = useSessions(projects !== null);
+  const { sessions, listedAt, refresh: refreshSessions, setAccess, kill, markKilled, isKilled } = useSessions(projects !== null);
 
   const loadProjects = useCallback(async (initial: boolean) => {
     try {
@@ -382,6 +382,7 @@ export function App() {
                 checkout={active}
                 pane={pane}
                 listed={sessions.find((s) => s.id === pane.sessionId) ?? null}
+                listedAt={listedAt}
                 focused={pane.id === focused[activeKey!]}
                 onFocus={() => setFocus(active, pane.id)}
                 onSplit={(dir) => void splitPane(active, pane, dir)}

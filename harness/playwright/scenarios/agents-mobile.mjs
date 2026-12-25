@@ -32,11 +32,6 @@ export async function run({ page, scratch, shot }) {
   };
 
   await openProject(page, scratch, 'phone-demo');
-  // Another scenario's agent shells would be announced here first.
-  await page.evaluate(async () => {
-    const { sessions } = await (await fetch('api/sessions')).json();
-    for (const s of sessions.filter((r) => r.openedBy === 'agent')) await fetch(`api/sessions/${s.id}`, { method: 'DELETE', headers: { 'content-type': 'application/json' } });
-  });
   const mine = await newShell(page);
   await headers('one pane');
   assert.equal((await headerFacts(mine)).short.text, 'Private');

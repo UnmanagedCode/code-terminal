@@ -15,6 +15,16 @@ const names = process.argv.slice(2).length ? process.argv.slice(2) : ALL;
 for (const n of names) if (!ALL.includes(n)) throw new Error(`unknown scenario ${n}; one of ${ALL.join(', ')}`);
 fs.mkdirSync(out, { recursive: true });
 
+// cc allows only so many open terminals, and one scenario's shells are not the next one's business.
+async function closeShells() {
+  const headers = { origin: scratch.url, 'content-type': 'application/json' };
+  const { sessions } = await (await fetch(`${scratch.pluginBase}api/sessions`)).json();
+  for (const s of sessions) {
+    const res = await fetch(`${scratch.pluginBase}api/sessions/${s.id}`, { method: 'DELETE', headers });
+    if (!res.ok) throw new Error(`closing a shell answered ${res.status}`);
+  }
+}
+
 const { launchBrowser } = await import(BROWSER);
 const scratch = await startScratchCc();
 let failed = 0;
@@ -50,6 +60,7 @@ try {
         await page.screenshot({ path: path.join(out, `${name}-failure.png`) }).catch(() => {});
       } finally {
         await context.close();
+        await closeShells();
       }
     }
   } finally {

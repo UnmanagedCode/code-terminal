@@ -57,7 +57,9 @@ export const killSession = (id: string) => call<null>('DELETE', `api/sessions/${
 // Resolves once the backend confirmed the level.
 export const putAccess = (id: string, access: AccessLevel, signal: AbortSignal) =>
   call<unknown>('PUT', `api/sessions/${encodeURIComponent(id)}/access`, { access }, { signal });
-// Whether a request failed because its `AbortSignal.timeout` passed: it may still have taken effect.
+// Whether a request failed without an answer: it may still have taken effect.
+export const isUnanswered = (e: unknown): boolean => e instanceof TypeError || isTimeout(e);
+// Whether a request failed because its `AbortSignal.timeout` passed.
 export const isTimeout = (e: unknown): boolean => e instanceof DOMException && e.name === 'TimeoutError';
 
 // `api/<noun>/<project>[?worktree=<w>]`: no worktree means the main checkout.

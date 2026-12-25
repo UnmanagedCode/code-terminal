@@ -30,7 +30,7 @@ beforeEach(() => {
 });
 
 async function openPane() {
-  render(<TerminalPane checkout={{ project: 'alpha', worktree: null }} pane={{ kind: 'pane', id: 'p1', sessionId: '0b7c1f5e-3c1a-4c1e-9d2a-1f2e3d4c5b6a' }} focused={false} onFocus={() => {}} onSplit={() => {}} onClose={() => {}} onSessionReplaced={() => {}} listed={null} onSetAccess={async () => true} onProblem={() => {}} />);
+  render(<TerminalPane checkout={{ project: 'alpha', worktree: null }} pane={{ kind: 'pane', id: 'p1', sessionId: '0b7c1f5e-3c1a-4c1e-9d2a-1f2e3d4c5b6a' }} focused={false} onFocus={() => {}} onSplit={() => {}} onClose={() => {}} onSessionReplaced={() => {}} listed={null} listedAt={0} onSetAccess={async () => true} onProblem={() => {}} />);
   await waitFor(() => expect(handlers).not.toBeNull());
   const [term] = terminals;
   const print = async (text: string) => {

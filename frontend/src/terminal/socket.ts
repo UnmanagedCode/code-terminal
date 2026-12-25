@@ -11,8 +11,8 @@ export interface ConnHandlers {
   onHello(state: SessionState, title: string): void;
   // Who opened the shell; with every hello.
   onShell(shell: ShellOrigin): void;
-  // What agents may do with the shell; null while the page hears no changes (no open socket).
-  onAccess(level: AccessLevel | null): void;
+  // What agents may do with the shell; with every hello and change.
+  onAccess(level: AccessLevel): void;
   // Whether the user has an unfinished line; false while the page hears no changes.
   onUserLine(open: boolean): void;
   onBytes(data: Uint8Array): void;
@@ -86,7 +86,6 @@ export function connectSession(id: string, size: () => { cols: number; rows: num
     s.onclose = (ev) => {
       if (ws !== s || closed) return;
       ws = null;
-      h.onAccess(null);
       h.onUserLine(false);
       if (ev.code === CLOSE_DETACHED) return h.onState({ kind: 'detached' });
       if (ev.code === CLOSE_KILLED) return h.onState({ kind: 'ended' });

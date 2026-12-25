@@ -6,10 +6,11 @@ import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import '@xterm/xterm/css/xterm.css';
 import { clampTitle, SCROLLBACK_LINES, type AccessLevel } from '../../../shared/terminal.js';
-import { createSession, isTimeout, type SessionInfo, type ShellOrigin } from '../api';
+import { createSession, isTimeout, isUnanswered, type SessionInfo, type ShellOrigin } from '../api';
 import { checkoutLabel, type Checkout } from '../checkout';
 import { GivenName } from '../GivenName';
 import type { Pane, SplitDir } from '../layout/tree';
+import { moment } from '../moment';
 import { plainText } from '../untrusted';
 import { AccessSwitch, accessLabel } from './AccessSwitch';
 import { ExtraKeys } from './ExtraKeysBar';
@@ -34,13 +35,15 @@ type Props = {
   pane: Pane;
   // The shell's row in the polled listing; null while it has none.
   listed: SessionInfo | null;
+  // The `moment` that listing's request started.
+  listedAt: number;
   focused: boolean;
   onFocus(): void;
   onSplit(dir: SplitDir): void;
   // `null`: the backend has not said yet what shell this is.
   onClose(shell: PaneShell | null): void;
   onSessionReplaced(sessionId: string): void;
-  // Resolves once the backend confirmed the level, with whether `listed` is as new as that; rejects when it did not confirm.
+  // Resolves once the backend confirmed the level, with whether a listing started after that has arrived; rejects when it did not confirm.
   onSetAccess(level: AccessLevel): Promise<boolean>;
   onProblem(message: ReactNode): void;
 };
@@ -65,7 +68,7 @@ function stateText(s: ConnState): string | null {
 
 const isOver = (s: ConnState) => s.kind === 'exited' || s.kind === 'failed' || s.kind === 'ended';
 
-export function TerminalPane({ checkout, pane, listed, focused, onFocus, onSplit, onClose, onSessionReplaced, onSetAccess, onProblem }: Props) {
+export function TerminalPane({ checkout, pane, listed, listedAt, focused, onFocus, onSplit, onClose, onSessionReplaced, onSetAccess, onProblem }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const term = useRef<Terminal | null>(null);
@@ -73,10 +76,12 @@ export function TerminalPane({ checkout, pane, listed, focused, onFocus, onSplit
   const touchInput = useRef<TouchInput | null>(null);
   const [state, setState] = useState<ConnState>({ kind: 'connecting' });
   const [title, setTitle] = useState('');
-  // What the socket said: the shell's origin (kept while detached), its access level (null while
-  // detached: changes go unheard) and whether the user has an unfinished line.
+  // What the socket said: the shell's origin, its access level and the `moment` it was heard,
+  // and whether the user has an unfinished line.
   const [shell, setShell] = useState<ShellOrigin | null>(null);
-  const [heard, setHeard] = useState<AccessLevel | null>(null);
+  const [heard, setHeard] = useState<{ level: AccessLevel; at: number } | null>(null);
+  // When the pane last learned of each level, from its socket or a listing.
+  const learned = useRef<Partial<Record<AccessLevel, number>>>({});
   const [lineOpen, setLineOpen] = useState(false);
   const [tip, setTip] = useState<LinkTip>(null);
   const [size, setSize] = useState({ cols: 0, rows: 0 });
@@ -148,7 +153,11 @@ export function TerminalPane({ checkout, pane, listed, focused, onFocus, onSplit
           setTitle(clampTitle(initialTitle));
         },
         onShell: setShell,
-        onAccess: setHeard,
+        onAccess: (level) => {
+          const at = moment();
+          learned.current[level] = at;
+          setHeard({ level, at });
+        },
         onUserLine: setLineOpen,
         onBytes: (d) => t.write(d),
         onState: setState,
@@ -226,27 +235,36 @@ export function TerminalPane({ checkout, pane, listed, focused, onFocus, onSplit
 
   const origin = shell ?? listed;
   const agentName = origin?.openedBy === 'agent' ? origin.name ?? '' : null;
-  const access = heard ?? listed?.access ?? null;
+  // The newest information wins. A socket can be dead long before it closes, so a level heard
+  // gives way to any listing started after it; an older listing never replaces it.
+  const access = heard && heard.at > listedAt ? heard.level : listed?.access ?? null;
   const held = useHeldLine(lineOpen && access === 'type' && state.kind === 'running');
   const shownTitle = title || (agentName === null ? checkoutLabel(checkout) : '');
 
-  // What the pane shows by the time a change is answered.
-  const now = useRef({ heard, access });
-  now.current = { heard, access };
+  const listedLevel = listed?.access;
+  useEffect(() => {
+    if (listedLevel) learned.current[listedLevel] = Math.max(learned.current[listedLevel] ?? 0, listedAt);
+  }, [listedLevel, listedAt]);
+  // The level shown by the time a change is answered.
+  const shown = useRef(access);
+  shown.current = access;
 
-  // The answer sets no level: an attached pane hears every change, in order, from its socket,
-  // and this answer may come after a newer one. A detached pane reads the listing.
+  // The answer sets no level, since it may come after a newer one: the socket and the listing
+  // bring it. The user is told only while the pane has learned from neither what became of the change.
   async function changeAccess(level: AccessLevel) {
     const name = <GivenName>{agentName || shownTitle}</GivenName>;
+    const sent = moment();
+    const holds = () => (learned.current[level] ?? 0) > sent;
     try {
-      const listedAgain = await onSetAccess(level);
-      if (!listedAgain && now.current.heard === null) {
+      const listedAfter = await onSetAccess(level);
+      if (!listedAfter && !holds()) {
         onProblem(<>Agent access changed for {name} to “{accessLabel(level)}”, but the list of shells could not be loaded: the switch may show the old level until it is.</>);
       }
     } catch (e) {
-      onProblem(isTimeout(e)
-        ? 'No answer in time. The switch shows the last confirmed level.'
-        : <>Agent access not changed for {name}{now.current.access && <>: still “{accessLabel(now.current.access)}”</>}. {e instanceof Error ? e.message : String(e)}</>);
+      if (holds()) return;
+      onProblem(isUnanswered(e)
+        ? `No answer${isTimeout(e) ? ' in time' : ''}. The switch shows the last confirmed level.`
+        : <>Agent access not changed for {name}{shown.current && <>: still “{accessLabel(shown.current)}”</>}. {e instanceof Error ? e.message : String(e)}</>);
     }
   }
 

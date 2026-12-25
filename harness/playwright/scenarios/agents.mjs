@@ -81,8 +81,11 @@ export async function run({ page, context, scratch, shot, issues }) {
   await page.getByRole('menuitemradio', { name: 'Agents can read' }).click();
   await until(async () => (await level()) === 'Agent access: Agents can read', 'the level from the socket, before the answer');
   assert.equal(await accessSwitch(mine).getAttribute('aria-busy'), 'true');
-  const other = await context.request.put(new URL(`api/sessions/${shell}/access`, page.url()).href, { data: { access: 'type' }, headers: { origin: new URL(page.url()).origin } });
-  assert.equal(other.status(), 200);
+  const elsewhere = async (access) => {
+    const res = await context.request.put(new URL(`api/sessions/${shell}/access`, page.url()).href, { data: { access }, headers: { origin: new URL(page.url()).origin } });
+    assert.equal(res.status(), 200);
+  };
+  await elsewhere('type');
   await until(async () => (await level()) === 'Agent access: Agents can type', 'the other client\'s level');
   release();
   await until(async () => (await accessSwitch(mine).getAttribute('aria-busy')) === 'false', 'the answer');
@@ -94,11 +97,22 @@ export async function run({ page, context, scratch, shot, issues }) {
   await accessSwitch(mine).click();
   await menu.waitFor();
   const second = await context.newPage();
+  // This window's socket stays open but brings no change of level, as a dead one would.
+  await second.routeWebSocket(/.*/, (ws) => {
+    const server = ws.connectToServer();
+    server.onMessage((m) => { if (typeof m !== 'string' || JSON.parse(m).type !== 'access') ws.send(m); });
+  });
   await second.goto(page.url());
   await waitRunning(paneOf(second, shell));
   await mine.getByRole('button', { name: 'Reattach here' }).waitFor();
   const inMenu = () => page.evaluate(() => !!document.activeElement.closest('[role="menu"]'));
   assert.equal(await inMenu(), true, 'detaching took focus from the menu');
+  const deaf = paneOf(second, shell);
+  for (const [access, name] of [['read', 'Agents can read'], ['type', 'Agents can type']]) {
+    await elsewhere(access);
+    await until(async () => (await accessSwitch(deaf).getAttribute('aria-label')) === `Agent access: ${name}`, 'the listing to correct a level the socket did not', 3 * POLL_MS);
+    assert.equal(await deaf.getAttribute('data-state'), 'running');
+  }
   await second.close();
   await page.keyboard.press('Escape');
   assert.equal(await page.evaluate(() => !!document.activeElement.closest('.pane-terminal')), true, 'after the menu, focus goes to the terminal');
