@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { AGENT_SHELLS_PER_CHECKOUT } from '../lib/sessionManager.js';
-import { VIEW_MAX_CHARS } from '../lib/toolViews.js';
+import { VIEWS, VIEW_MAX_CHARS } from '../lib/toolViews.js';
 import { attach, callTool, quietLog, toolHarness, until } from './helpers.mjs';
 
 const withTools = (fn, opts) => async () => {
@@ -39,7 +39,7 @@ test('bad arguments are refused with the rule, and what was typed is not repeate
     ['type_shell', { ...at, txet: 'hunter2' }],
     ['read_shell', { ...at, lines: 5001 }], ['read_shell', { ...at, lines: -1 }], ['read_shell', { ...at, lines: 1, since: 0 }], ['read_shell', { ...at, since: 1 }], ['read_shell', { ...at, since: -1 }],
     ['wait_shell', { ...at, quietMs: 99 }], ['wait_shell', { ...at, quietMs: 60_001 }], ['wait_shell', { ...at, timeoutMs: 100_001 }], ['wait_shell', { ...at, text: [''] }],
-    ['wait_shell', { ...at, text: 'x' }], ['wait_shell', { ...at, since: 1 }],
+    ['wait_shell', { ...at, text: 'x' }], ['wait_shell', { ...at, command: 'yes' }], ['wait_shell', { ...at, command: 1, since: 0 }], ['wait_shell', { ...at, since: 1 }],
     ['open_shell', {}], ['open_shell', { name: '' }], ['open_shell', { name: 'x'.repeat(41) }], ['open_shell', { name: 'a\nb' }],
   ]) {
     const r = await h.use('main', tool, args);
@@ -131,6 +131,115 @@ test('bytes the user types appear in no result, refusal or log', async () => {
   }, { log })();
   assert.doesNotMatch(logged.join('\n'), /hunter2/);
 });
+
+const BASH = { argv: ['/bin/bash'] };
+const MARK = (body) => `\x1b]7717;42;${body}\x07`;
+const PROMPT = (status = 0, more = 0) => `${MARK(`P;${status};${more}`)}$ `;
+
+test('command needs since to be where an input that pressed Enter was typed', withTools(async (h) => {
+  const s = await h.openAs('main');
+  const wait = (args) => h.use('main', 'wait_shell', { shell: s.shell, command: true, timeoutMs: 20, ...args });
+  await h.print(s, PROMPT());
+  assert.equal((await wait({ since: 0 })).code, 'INVALID_ARGUMENT', 'nothing was typed');
+  const { position } = await h.use('main', 'type_shell', { shell: s.shell, text: 'ls' });
+  const refused = [await wait({ since: position }), await wait({ since: position - 1 }), await wait({})];
+  for (const r of refused) assert.deepEqual([r.code, r.error], ['INVALID_ARGUMENT', 'command needs since: the position type_shell returned for the input that pressed Enter']);
+  assert.equal((await wait({ command: false })).reason, 'timeout', 'false is the same as omitted');
+  await h.use('main', 'type_shell', { shell: s.shell, keys: ['Enter'] });
+  assert.equal((await wait({ since: position })).reason, 'timeout', 'the two inputs share a position; the one with Enter counts');
+}, BASH));
+
+test('a command that is not a boolean is refused by that rule, also with a valid since', withTools(async (h) => {
+  const s = await h.openAs('main');
+  await h.print(s, PROMPT());
+  const { position } = await h.use('main', 'type_shell', { shell: s.shell, text: 'ls\n' });
+  const wait = (command) => h.use('main', 'wait_shell', { shell: s.shell, since: position, command, timeoutMs: 20 });
+  assert.equal((await wait(true)).reason, 'timeout', 'since names an input');
+  for (const command of ['true', 1, 0, '', null, [], {}]) {
+    const r = await wait(command);
+    assert.deepEqual([r.code, r.error], ['INVALID_ARGUMENT', 'command must be true or false'], JSON.stringify(command));
+  }
+}, BASH));
+
+test('command gives each command\'s exit code and output, and text and timeout the ones finished so far', withTools(async (h) => {
+  const s = await h.openAs('main');
+  await h.print(s, PROMPT());
+  const { position } = await h.use('main', 'type_shell', { shell: s.shell, text: 'a\nb\n' });
+  const wait = (args) => h.use('main', 'wait_shell', { shell: s.shell, since: position, command: true, timeoutMs: 2000, ...args });
+  await h.print(s, `a\r\n${MARK('C')}one\r\n${PROMPT(0, 1)}b\r\n${MARK('C')}two`);
+  const one = { exitCode: 0, output: 'one\n' };
+  for (const [reason, args] of [['timeout', { timeoutMs: 20 }], ['text', { text: ['two'] }], ['quiet', { quietMs: 100 }]]) {
+    const r = await wait(args);
+    assert.deepEqual([r.reason, r.commands, r.untracked], [reason, [one], null]);
+  }
+  assert.deepEqual((await wait({ command: undefined, text: ['two'] })).commands, [], 'not asked for');
+  await h.print(s, PROMPT(4));
+  const r = await wait();
+  assert.deepEqual([r.reason, r.commands, r.untracked], ['command', [one, { exitCode: 4, output: 'two' }], null]);
+}, BASH));
+
+const WAITED = { shell: 's', state: { kind: 'running' }, match: null, alreadyOnScreen: false, position: 9, missed: false };
+
+test('as text, an untracked wait shows the commands finished so far and the whole output', () => {
+  const text = VIEWS.wait_shell({
+    ...WAITED, reason: 'untracked', untracked: 'user-typed',
+    commands: [{ exitCode: 3, output: 'first-command' }, { exitCode: 0, output: 'second-command' }], output: 'everything-printed',
+  });
+  assert.match(text, /The user typed[\s\S]*Exit code 3\.\n---\nfirst-command\nExit code 0\.\n---\nsecond-command\n---\neverything-printed$/);
+});
+
+// Invariant: the limit holds for all outputs together, a short one is shown whole, and every cut one says so and keeps its end.
+test('as text, several long outputs share one limit', () => {
+  const long = (c) => c.repeat(VIEW_MAX_CHARS) + c.toUpperCase();
+  for (const [reason, untracked, output] of [['command', null, 'unused'], ['untracked', 'user-typed', long('z')]]) {
+    const outputs = ['q', 'j', 'w'].map(long);
+    const text = VIEWS.wait_shell({ ...WAITED, reason, untracked, commands: [...outputs, '#short#'].map((o) => ({ exitCode: 0, output: o })), output });
+    const cut = untracked ? 4 : 3;
+    // Only the long outputs hold runs of one letter.
+    const shown = [...text.matchAll(/(?:([qjwz])\1{50,})[QJWZ]/g)].map((m) => m[0]);
+    assert.equal(shown.length, cut, reason);
+    assert.ok(shown.join('').length + '#short#'.length <= VIEW_MAX_CHARS, `${reason}: ${shown.join('').length} characters`);
+    assert.ok(text.includes('#short#'));
+    assert.equal(text.match(/earlier characters left out/g).length, cut);
+  }
+});
+
+// Invariant: the text view says so whenever `missed` is set, also when only a command's output was cut.
+test('as text, a cut command output is reported as discarded', () => {
+  const r = {
+    shell: 's', state: { kind: 'running' }, reason: 'command', untracked: null, match: null, alreadyOnScreen: false,
+    commands: [{ exitCode: null, output: 'cut' }], output: '$ ', position: 9,
+  };
+  assert.match(VIEWS.wait_shell({ ...r, missed: true }), /already discarded/);
+  assert.doesNotMatch(VIEWS.wait_shell({ ...r, missed: false }), /already discarded/);
+});
+
+test('another login shell answers unsupported at once', withTools(async (h) => {
+  const s = await h.openAs('main');
+  const { position } = await h.use('main', 'type_shell', { shell: s.shell, text: 'ls\n' });
+  const r = await h.use('main', 'wait_shell', { shell: s.shell, since: position, command: true, timeoutMs: 100_000 });
+  assert.deepEqual([r.reason, r.untracked, r.commands], ['untracked', 'unsupported', []]);
+}));
+
+test('as text, a command wait shows exit codes and outputs, and an untracked one why and the output', withTools(async (h) => {
+  const s = await h.openAs('main');
+  await h.print(s, PROMPT());
+  const type = async (text) => (await h.use('main', 'type_shell', { shell: s.shell, text })).position;
+  const asText = async (since) => (await callTool(h.plugin.port, 'main', 'wait_shell', { shell: s.shell, since, command: true, timeoutMs: 5000 }, { format: 'text' })).text;
+  const long = `START${'x'.repeat(VIEW_MAX_CHARS)}`;
+  const first = await type('a\nb\nc\n');
+  await h.print(s, `TYPED\r\n${MARK('C')}${long}${PROMPT(7, 1)}`);
+  await h.print(s, `${MARK('C')}short${PROMPT(0, 1)}`);
+  await h.print(s, `${PROMPT()}`);
+  const text = await asText(first);
+  assert.match(text, /Exit code 7\.[\s\S]*Exit code 0\.\n---\nshort\nNothing ran\./);
+  assert.doesNotMatch(text, /START|TYPED/);
+  assert.ok(text.length < VIEW_MAX_CHARS + 1000, `${text.length} characters`);
+  await h.print(s, `${MARK('C')}prog`);
+  const second = await type('x\n');
+  await h.print(s, 'answer');
+  assert.match(await asText(second), /running program[\s\S]*answer/);
+}, BASH));
 
 test('an ended shell takes no input but can still be read and closed', withTools(async (h) => {
   const s = await h.openAs('main');

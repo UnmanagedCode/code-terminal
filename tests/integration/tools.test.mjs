@@ -90,6 +90,23 @@ test('open, type, wait and read work together, on this machine and on a provider
   }
 });
 
+test('a command typed through cc gives its exit code and output, on this machine and on a provider System', opts, async () => {
+  for (const [who, target] of [['main', {}], ['conductor', { project: 'remote1' }]]) {
+    const { shell } = await open(who, { name: 'commands', ...target });
+    const run = async (text, args) => {
+      const { position } = await use(who, 'type_shell', { shell, text });
+      return use(who, 'wait_shell', { shell, since: position, command: true, timeoutMs: 20_000, ...args });
+    };
+    const early = await run('echo early\n');
+    assert.deepEqual([early.reason, early.commands], ['command', [{ exitCode: 0, output: 'early\n' }]], JSON.stringify(early));
+    const two = await run('echo out; (exit 7)\nprintf abc\n');
+    assert.deepEqual([two.reason, two.untracked, two.commands], ['command', null, [{ exitCode: 7, output: 'out\n' }, { exitCode: 0, output: 'abc' }]], JSON.stringify(two));
+    const pager = await run("printf '\\033[?1049h'; read x; printf '\\033[?1049l'\n");
+    assert.deepEqual([pager.reason, pager.untracked], ['untracked', 'full-screen'], JSON.stringify(pager));
+    assert.equal((await use(who, 'close_shell', { shell })).closed, true);
+  }
+});
+
 test('the user\'s half line blocks an agent, in a real shell and a real browser socket', opts, async () => {
   const { shell } = await open('main', { name: 'shared' });
   const page = await attach(scratch, shell);
@@ -97,7 +114,7 @@ test('the user\'s half line blocks an agent, in a real shell and a real browser 
   await page.waitFor('echo us');
   assert.equal((await use('main', 'type_shell', { shell, text: 'rm x\n' })).code, 'USER_TYPING');
   page.send('er\r');
-  await page.waitFor(/\ruser\r?\n/);
+  await page.waitFor(/\x07user\r?\n/); // Right after the mark that starts the command.
   assert.equal(page.closed, null);
   assert.equal((await use('main', 'type_shell', { shell, text: 'echo agent-$((1+1))\n' })).shell, shell);
   await page.waitFor('agent-2');

@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { Session } from '../lib/session.js';
 import { TYPE_AHEAD_MS, UserLine } from '../lib/userLine.js';
+import { StubSocket, quietLog } from './helpers.mjs';
 
 function line(...messages) {
   const clock = { t: 0 };
@@ -104,4 +106,32 @@ test('a report just before leaving full screen does not count as a key', () => {
   feed('q', '\x1b[<0;1;1M', '\x1b[O');
   l.leftFullScreen();
   assert.equal(l.open, false);
+});
+
+// Invariant: a submission is an Enter or Ctrl+C that closed the line, and a report is no key press.
+test('feed tells whether a key was pressed, and whether the line was submitted', () => {
+  const fed = (...ms) => { const l = new UserLine(() => 0); return ms.map((m) => l.feed(Buffer.from(m))).at(-1); };
+  for (const m of ['\r', '\n', '\x03', 'ls\r', 'one\rtwo']) assert.deepEqual(fed(m), { keys: true, submitted: true }, JSON.stringify(m));
+  for (const m of ['l', '\x7f', '\x04', '\x1b[A', '\x1b\r', '\x1b[200~one\rtwo\r\x1b[201~']) assert.deepEqual(fed(m), { keys: true, submitted: false }, JSON.stringify(m));
+  assert.deepEqual(fed('\x16', '\r'), { keys: true, submitted: false }, 'a quoted Enter');
+  assert.deepEqual(fed('\r', 'x'), { keys: true, submitted: false }, 'an earlier message does not count');
+  for (const m of ['\x1b[I', '\x1b[<0;10;5M', '\x1b[24;80R', '']) assert.deepEqual(fed(m), { keys: false, submitted: false }, JSON.stringify(m));
+});
+
+// Invariant: only what the user types moves the line; a prompt, or a faked mark, neither frees nor blocks it.
+test('marks in the output never open or close the user\'s line', async () => {
+  const upstream = new StubSocket();
+  const page = new StubSocket();
+  const session = new Session({ id: 'id-1', project: 'alpha', worktree: null, upstream, cols: 40, rows: 10, log: quietLog, reportsCommands: true });
+  session.attach(page, {});
+  const marks = async () => {
+    for (const body of ['P;0;0', 'C', 'E', 'P;0;1', 'P;1;0']) upstream.emit('message', Buffer.from(`\x1b]7717;42;${body}\x07$ `), true);
+    await session.flush();
+  };
+  await marks();
+  assert.equal(session.userTyping, false);
+  page.emit('message', Buffer.from('rm -rf ./bu'), true);
+  await marks();
+  assert.equal(session.userTyping, true);
+  session.kill();
 });

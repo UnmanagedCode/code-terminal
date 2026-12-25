@@ -190,12 +190,13 @@
       },
       {
         "name": "wait_shell",
-        "description": "Wait until a shell prints one of `text`, prints nothing for `quietMs`, or exits. Pass the `position` type_shell returned as `since`, so output printed before this call counts. The echo of what you typed is output too: wait for text your command line does not contain. For a full-screen program use `quietMs`, then read_shell.",
+        "description": "Wait until a command you typed has finished (`command`), or a shell prints one of `text`, prints nothing for `quietMs`, or exits. Pass the `position` type_shell returned as `since`, so what happened before this call counts. The echo of what you typed is output too: wait for text your command line does not contain. For a full-screen program use `quietMs`, then read_shell.",
         "inputSchema": {
           "type": "object",
           "properties": {
             "shell": { "type": "string", "description": "A shell id from list_shells or open_shell." },
             "text": { "type": "array", "items": { "type": "string" }, "description": "Any one of these ends the wait; literal and case-sensitive." },
+            "command": { "type": "boolean", "description": "End when the command typed at since has finished, with its exit code and output." },
             "quietMs": { "type": "integer", "description": "100-60000." },
             "since": { "type": "integer", "description": "A position; omitted, the moment of the call." },
             "timeoutMs": { "type": "integer", "description": "At most 100000; 30000 when omitted." }
@@ -205,7 +206,7 @@
         "outputSchema": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["shell", "link", "state", "reason", "match", "alreadyOnScreen", "output", "position", "missed"],
+          "required": ["shell", "link", "state", "reason", "match", "commands", "untracked", "alreadyOnScreen", "output", "position", "missed"],
           "properties": {
             "shell": { "type": "string" },
             "link": { "type": "string", "description": "Opens this shell for the user." },
@@ -220,7 +221,7 @@
                 "error": { "type": ["string", "null"] }
               }
             },
-            "reason": { "type": "string", "enum": ["text", "quiet", "exit", "timeout"] },
+            "reason": { "type": "string", "enum": ["text", "command", "quiet", "exit", "untracked", "timeout"] },
             "match": {
               "type": ["object", "null"],
               "additionalProperties": false,
@@ -232,10 +233,27 @@
                 "beforeCall": { "type": "boolean", "description": "Printed before this call." }
               }
             },
+            "commands": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["exitCode", "output"],
+                "properties": {
+                  "exitCode": { "type": ["integer", "null"], "description": "null: nothing ran (empty line, syntax error, Ctrl+C at the prompt)." },
+                  "output": { "type": "string", "description": "Without the prompt and the typed line, unless nothing ran." }
+                }
+              }
+            },
+            "untracked": {
+              "type": ["string", "null"],
+              "enum": ["unsupported", "program-running", "user-typed", "other-input", "not-started", "full-screen", null],
+              "description": "Why command could not end this wait."
+            },
             "alreadyOnScreen": { "type": "boolean", "description": "A wanted text was on the screen when the wait began." },
             "output": { "type": "string", "description": "Everything printed after since." },
             "position": { "type": "integer", "description": "Pass it as since to continue from here." },
-            "missed": { "type": "boolean", "description": "Output after since was already discarded." }
+            "missed": { "type": "boolean", "description": "Some of this output was already discarded." }
           }
         }
       },

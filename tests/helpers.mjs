@@ -73,8 +73,9 @@ export async function callTool(port, sessionId, tool, args = {}, { format = 'jso
 }
 
 // A plugin on a fake cc with projects alpha (worktree feat) and beta, and sessions running there.
+// `argv`: the program in every spec, as bash and zsh have one; without it a shell reports no commands.
 // `use(session, tool, args)` resolves the tool's data, or its refusal as `{error, code, details?}`.
-export async function toolHarness({ log = quietLog } = {}) {
+export async function toolHarness({ log = quietLog, argv } = {}) {
   const fake = await startFakeCc({
     projects: [projectRow('alpha'), projectRow('beta')],
     instances: [
@@ -83,7 +84,7 @@ export async function toolHarness({ log = quietLog } = {}) {
     ],
   });
   fake.worktrees.alpha = [{ worktreeName: 'feat', createdAt: '2026-01-01T00:00:00.000Z' }];
-  const shellLaunch = { specFor: async ({ project, worktree, cols, rows }) => ({ project, worktree, cols, rows }) };
+  const shellLaunch = { specFor: async ({ project, worktree, cols, rows }) => ({ project, worktree, cols, rows, ...(argv ? { argv } : {}) }) };
   const plugin = await startPlugin({ fake, shellLaunch, log });
   const use = async (session, tool, args, opts) => {
     const body = await callTool(plugin.port, session, tool, args, opts);

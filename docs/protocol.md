@@ -147,6 +147,21 @@ The manifest's `menuItems` (`Open terminal`, scopes `project` and `worktree`, pa
 
 - Nothing is dropped: a client whose unsent output passes `CLIENT_HIGH_WATER_BYTES` pauses cc's terminal until it drains; input backed up toward cc pauses the browser socket.
 
+## Shell marks
+
+The shell integration (`shell/bashrc`, `shell/zsh/.zlogin`) prints private OSC sequences into the output: `ESC ] 7717 ; <id> ; <body> BEL`. The backend reads them ([command completion](agent-shells.md#command-completion)) and passes them on; xterm ignores them.
+
+| Body | Meaning |
+|---|---|
+| `C` | a command line starts running |
+| `E` | its output ends here (zsh only, before the shell's end-of-line mark) |
+| `P;<status>;<more>` | the prompt hook runs: the shell's `$?`, and `1` when input is already waiting, else `0` |
+| `U`, with id `0` | this shell cannot report commands |
+
+- `<id>`: random digits and the shell's pid, made at shell start. The first `P` sets the shell's id; marks with another id are ignored.
+- Accepted form: `MARK` in `lib/commandTracker.js`, ended by BEL.
+- A line that runs nothing prints a `P` without a `C`; a bash line with a failed `!` expansion, and a line that leaves a quote or block open, print none.
+
 ## What the backend sends cc
 
 - **Terminal:** `GET $CONDUCTOR_URL/api/terminal?spec=…`, dialled with **no `Origin`** (cc refuses any). The spec keys are exactly `SPEC_KEYS` and its env names exactly `SPEC_ENV_KEYS` (`lib/shellLaunch.js`): paths and names, never secrets, since the request line may be logged.
