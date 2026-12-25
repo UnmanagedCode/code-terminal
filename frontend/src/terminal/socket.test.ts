@@ -17,7 +17,7 @@ class FakeSocket {
   drop(code: number) { this.readyState = 3; this.onclose?.({ code }); }
 }
 
-const ID = '0b7c1f5e-3c1a-4c1e-9d2a-1f2e3d4c5b6a';
+const ID = '0b7c1f5e';
 let sessions: { id: string }[];
 let colors = { foreground: '#010101', background: '#020202', cursor: '#030303' };
 const fetchMock = vi.fn(async () => new Response(JSON.stringify({ sessions }), { status: 200, headers: { 'content-type': 'application/json' } }));

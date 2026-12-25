@@ -193,6 +193,39 @@ export class StubSocket extends EventEmitter {
   textOut() { return this.sent.filter((s) => !s.binary).map((s) => JSON.parse(s.data)); }
 }
 
+// A clock whose timers fire only when the test advances it.
+export function fakeClock() {
+  let t = 0;
+  const timers = new Map();
+  let id = 0;
+  return {
+    now: () => t,
+    setTimeout: (fn, ms) => { timers.set(++id, { fn, at: t + ms }); return id; },
+    clearTimeout: (k) => timers.delete(k),
+    pending: () => timers.size,
+    advance(ms) {
+      const end = t + ms;
+      for (;;) {
+        const due = [...timers].filter(([, x]) => x.at <= end).sort((a, b) => a[1].at - b[1].at)[0];
+        if (!due) break;
+        timers.delete(due[0]);
+        t = due[1].at;
+        due[1].fn();
+      }
+      t = end;
+    },
+  };
+}
+
+// Lets a session's mirror parse and promises settle, however busy the machine;
+// no time passes on a fake clock. A tool call flushes the mirror a few times on its way.
+export async function turns(session) {
+  for (let i = 0; i < 5; i++) {
+    await session.flush();
+    await new Promise((r) => setImmediate(r));
+  }
+}
+
 // Poll `fn` until it returns truthy; fails after `ms`.
 export async function until(fn, ms = 2000, what = 'condition') {
   const end = Date.now() + ms;

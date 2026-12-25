@@ -19,6 +19,7 @@ cc is only the byte pipe: the backend owns sessions, scrollback and reattach. A 
 |---|---|
 | `config.js` | `PORT`, `CONDUCTOR_URL`, `CONDUCTOR_PLUGIN_DATA_DIR` → `{port, conductorUrl, dataDir}`; standalone without `CONDUCTOR_URL`; throws when `CONDUCTOR_URL` is set without an absolute data dir |
 | `migrateLegacyDataDir.js` | run at boot before the store opens; moves a legacy store found in the projects root into the data dir; idempotent; refuses a non-empty data dir |
+| `migrateLayoutShellIds.js` | run at boot after it; shortens the UUIDs that stored layouts name shells by to their first 8 characters, a valid [shell id](protocol.md#layouts); idempotent; leaves a file that is not JSON and warns; a failed write stops the boot |
 | `requestGuard.js` | `requestRefusal`: the Origin/Host rule for upgrades and API requests; `toolCallRefusal`: the rule for cc's tool calls |
 | `securityHeaders.js` | `CSP` and `SECURITY_HEADERS`, sent on every response |
 | `refusal.js` | `Refusal`: a status + `{code, error}`, cc's or the plugin's |
@@ -27,11 +28,11 @@ cc is only the byte pipe: the backend owns sessions, scrollback and reattach. A 
 | `shellLaunch.js` + `shell/` | integration install per System; `buildSpec` |
 | `session.js` | one terminal: upstream socket, headless mirror, output log, access level, one client, agent input, state, change events, backpressure |
 | `wholeOutput.js` | cuts the output into whole characters and whole escape sequences before it reaches the mirror and the page |
-| `outputLog.js` | the output as plain text with absolute positions, bounded; reports OSC strings with their position |
+| `outputLog.js` | the output as plain text with absolute positions, bounded; reports OSC strings with their position, and where and how often the cursor was put at a place on the screen |
 | `userLine.js` | whether the user has an unfinished line; whether input held a key press and a submitted line |
 | `commandTracker.js` | which finished commands belong to an agent's input, from the shell's marks and what was typed; no I/O, injected clock |
 | `terminalColors.js` | answers colour queries for the mirror |
-| `sessionManager.js` | the registry: create (location → spec → open), get, list, kill, killCheckout, closeAll; the limit on agent-opened shells |
+| `sessionManager.js` | the registry and its shell ids: create (location → spec → open), get, list, kill, killCheckout, closeAll; the limit on agent-opened shells |
 | `worktreeSweep.js` | closes agent shells of deleted worktrees |
 | `layoutStore.js` | per-checkout layout files (get, put, remove), atomic writes (a uniquely named temp file renamed over the old one) |
 | `api.js` | the REST router |
@@ -39,7 +40,9 @@ cc is only the byte pipe: the backend owns sessions, scrollback and reattach. A 
 | `callers.js` | a call's cc session → conductor or not, checkout, plan mode; `covers` |
 | `tools.js` | one handler per tool: order of checks, refusals, JSON results |
 | `toolViews.js` | the text view of each result |
-| `shellWait.js` | the wait conditions (injectable clock) |
+| `shellWait.js` | the wait conditions (injectable clock), for `wait_shell` and for typing |
+| `shellType.js` | a sequence of typed steps: the silence between them, what stops it, how the last wait ends |
+| `shellShown.js` | what a shell shows, as screen or output: the fields the tools share |
 | `keys.js` | key names → bytes |
 | `wsGateway.js` | the `io` upgrade: guard → lookup → attach |
 
@@ -172,11 +175,12 @@ $HOME/.local/state/code-terminal/       same shell/ and history/ on any other Sy
 | Suite | Where | Run | Notes |
 |---|---|---|---|
 | backend | `tests/*.test.mjs` | `npm run test:server` | node:test against `tests/fakeCc.mjs` (http + ws stand-in for cc, injected as `conductorUrl`); `tests/helpers.mjs` sets Host/Origin freely |
-| agent tools | `tests/{mcp-guard,tools-access,tools-shells,shell-wait,command-tracker,user-line,output-log,keys,query-replies,terminal-colors,worktree-sweep}.test.mjs` | in the backend suite | `toolHarness` and `callTool` (`tests/helpers.mjs`) send exactly cc's request; `tests/schemaCheck.mjs` checks results against the manifest's `outputSchema`s; clocks are injected |
+| agent tools | `tests/{mcp-guard,tools-access,tools-shells,tool-views,shell-wait,shell-type,command-tracker,user-line,output-log,keys,query-replies,terminal-colors,worktree-sweep}.test.mjs` | in the backend suite | `toolHarness` and `callTool` (`tests/helpers.mjs`) send exactly cc's request; `tests/schemaCheck.mjs` checks results against the manifest's `outputSchema`s; clocks are injected |
 | shell history | `tests/shell-history.test.mjs` | in the backend suite | real bash and zsh over pipes, temp HOME with hostile dotfiles |
 | command completion | `tests/shell-commands.test.mjs`, `tests/shell-hooks.test.mjs` | in the backend suite | real bash and zsh on a pty (`tests/fixtures/ptyBridge.py`, needs `python3`) in the real `Session`; the second compares the screen with the same shell without the integration, under the user's own hooks and options |
+| programs | `tests/programs.test.mjs`, `tests/skill-example.test.mjs` | in the backend suite | the tools (`openTools`, `tests/realShells.mjs`) on a real shell and real `more`, vim and top, each skipped when missing; the second runs the code block of the shipped skill as written |
 | frontend | `frontend/src/**/*.test.ts(x)` | `npm run test:web` | vitest + happy-dom; xterm is mocked in `TerminalPane.test.tsx`; `palette.test.ts` pins cc's tokens |
-| config, boot, migration | `tests/config.test.mjs`, `tests/migrate-legacy-data-dir.test.mjs`, `tests/boot.test.mjs` | in the backend suite | `loadConfig` rules, the boot-time store move, and `node server.js` exit/listen behaviour in fixture dirs |
+| config, boot, migration | `tests/config.test.mjs`, `tests/migrate-legacy-data-dir.test.mjs`, `tests/migrate-layout-shell-ids.test.mjs`, `tests/boot.test.mjs` | in the backend suite | `loadConfig` rules, the boot-time store move and layout rewrite, and `node server.js` exit/listen behaviour in fixture dirs |
 | real cc | `tests/integration/*.test.mjs` | `RUN_REAL_CC=1 npm run test:server` | skipped otherwise; each file boots its own scratch cc |
 | visual | `harness/playwright/scenarios/*.mjs` (`split`, `reload`, `history`, `untrusted-output`, `tabs`, `menu`, `mobile`, `replies`, `agents`, `agents-mobile`) | `node harness/playwright/run.mjs [scenario…]` | needs `CC_PROJECTS_ROOT`; a scenario may export `contextOptions`, merged into `newContext` (`mobile` and `agents-mobile` use a 360×740 touch viewport); fails on any CSP violation, page error or dialog; screenshots in `harness/playwright/out/` |
 

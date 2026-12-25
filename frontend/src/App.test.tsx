@@ -27,10 +27,10 @@ afterEach(() => {
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
-const S1 = '0b7c1f5e-3c1a-4c1e-9d2a-1f2e3d4c5b6a';
-const S2 = '1c8d2a6f-4d2b-4d2f-8e3b-2a3f4e5d6c7b';
-const S3 = '2d9e3b70-5e3c-4e30-9f4c-3b40f5e6d7c8';
-const NEW = '3eaf4c81-6f4d-4f41-8a5d-4c51a6f7e8d9';
+const S1 = '0b7c1f5e';
+const S2 = '1c8d2a6f';
+const S3 = '2d9e3b70';
+const NEW = '3eaf4c81';
 const p1: Pane = { kind: 'pane', id: 'p1', sessionId: S1 };
 const p2: Pane = { kind: 'pane', id: 'p2', sessionId: S2 };
 const two = { kind: 'split', dir: 'row', ratio: 0.5, a: p1, b: p2 };

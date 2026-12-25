@@ -131,7 +131,7 @@
         "outputSchema": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["shell", "link", "state", "title", "view", "text", "cursor", "fullScreen", "position", "missed"],
+          "required": ["shell", "link", "state", "title", "view", "text", "from", "cursor", "rows", "scrollback", "fullScreen", "position", "missed"],
           "properties": {
             "shell": { "type": "string" },
             "link": { "type": "string", "description": "Opens this shell for the user." },
@@ -148,7 +148,8 @@
             },
             "title": { "type": "string" },
             "view": { "type": "string", "enum": ["screen", "output"] },
-            "text": { "type": "string" },
+            "text": { "type": "string", "description": "A screen: one line per row, the cursor's is line scrollback + cursor.row. Output: everything after from." },
+            "from": { "type": ["integer", "null"], "description": "The position where text starts; null for a screen." },
             "cursor": {
               "type": ["object", "null"],
               "additionalProperties": false,
@@ -156,6 +157,8 @@
               "properties": { "row": { "type": "integer" }, "col": { "type": "integer" } },
               "description": "On the screen, from 1; null for output."
             },
+            "rows": { "type": ["integer", "null"], "description": "The screen's height; null for output." },
+            "scrollback": { "type": ["integer", "null"], "description": "Lines of text above the screen; null for output." },
             "fullScreen": { "type": "boolean" },
             "position": { "type": "integer", "description": "Pass it as since to continue from here." },
             "missed": { "type": "boolean", "description": "Output after since was already discarded." }
@@ -164,34 +167,85 @@
       },
       {
         "name": "type_shell",
-        "description": "Type into a shell: `text` first, then `keys`. Leave passwords to the user: ask them to type those in the shell.",
+        "description": "Type into a shell, wait until it settles, and get what it shows: a finished command's exit code and output, the screen of a program that draws one, else what was printed. Silence counts as settled, so a command may still be running. Leave passwords to the user: ask them to type those in the shell.",
         "inputSchema": {
           "type": "object",
           "properties": {
             "shell": { "type": "string", "description": "A shell id from list_shells or open_shell." },
             "text": { "type": "string", "description": "At most 32768 characters; a newline presses Enter." },
-            "keys": {
+            "keys": { "type": "array", "items": { "type": "string" }, "description": "Pressed after text: Enter Tab Escape Backspace Delete Space Up Down Left Right Home End PageUp PageDown F1-F12, Ctrl+<letter or @[\\]^_>, Alt+<character>." },
+            "quietMs": { "type": "integer", "description": "Silence that counts as settled, 100-60000. Omitted: 500, or 2000 while a command runs that has drawn no screen." },
+            "steps": {
               "type": "array",
-              "items": { "type": "string" },
-              "description": "Enter Tab Escape Backspace Delete Space Up Down Left Right Home End PageUp PageDown F1-F12, Ctrl+<letter or @[\\]^_>, Alt+<character>."
-            }
+              "items": { "type": "object", "description": "{text, keys, quietMs}, each as above" },
+              "description": "Instead of text, keys and quietMs: several of them, in order, each typed after 150 ms of silence or the quietMs of the step before. Start a new step after Escape, and after a key that opens a prompt inside a program (/ in more): sent together, they can be misread."
+            },
+            "timeoutMs": { "type": "integer", "description": "For the whole call, at most 100000; 30000 when omitted." }
           },
           "required": ["shell"]
         },
         "outputSchema": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["shell", "link", "position"],
+          "required": ["shell", "link", "state", "title", "sent", "unsent", "reason", "running", "commands", "untracked", "since", "view", "text", "from", "cursor", "rows", "scrollback", "fullScreen", "position", "missed"],
           "properties": {
             "shell": { "type": "string" },
             "link": { "type": "string", "description": "Opens this shell for the user." },
-            "position": { "type": "integer", "description": "Where the output stood just before the input was sent." }
+            "state": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["kind", "code", "signal", "error"],
+              "properties": {
+                "kind": { "type": "string", "enum": ["running", "exited", "failed", "ended"] },
+                "code": { "type": ["integer", "null"] },
+                "signal": { "type": ["string", "null"] },
+                "error": { "type": ["string", "null"] }
+              }
+            },
+            "title": { "type": "string" },
+            "sent": { "type": "integer", "description": "Steps typed." },
+            "unsent": { "type": "integer", "description": "Steps not typed; reason says why." },
+            "reason": { "type": "string", "enum": ["command", "quiet", "exit", "timeout", "user-typed", "other-input", "access"] },
+            "running": { "type": "boolean", "description": "A command this call started is still tracked and unfinished." },
+            "commands": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["exitCode", "output"],
+                "properties": {
+                  "exitCode": { "type": ["integer", "null"], "description": "null: nothing ran (empty line, syntax error, Ctrl+C at the prompt)." },
+                  "output": { "type": "string", "description": "Without the prompt and the typed line, unless nothing ran." }
+                }
+              }
+            },
+            "untracked": {
+              "type": ["string", "null"],
+              "enum": ["unsupported", "program-running", "user-typed", "other-input", "not-started", "full-screen", null],
+              "description": "Why commands lacks the result of an input."
+            },
+            "since": { "type": "integer", "description": "Pass it to wait_shell to go on waiting for this input." },
+            "view": { "type": "string", "enum": ["screen", "output"] },
+            "text": { "type": "string", "description": "A screen: one line per row, the cursor's is line scrollback + cursor.row. Output: everything after from." },
+            "from": { "type": ["integer", "null"], "description": "The position where text starts; null for a screen." },
+            "cursor": {
+              "type": ["object", "null"],
+              "additionalProperties": false,
+              "required": ["row", "col"],
+              "properties": { "row": { "type": "integer" }, "col": { "type": "integer" } },
+              "description": "On the screen, from 1; null for output."
+            },
+            "rows": { "type": ["integer", "null"], "description": "The screen's height; null for output." },
+            "scrollback": { "type": ["integer", "null"], "description": "Lines of text above the screen; null for output." },
+            "fullScreen": { "type": "boolean" },
+            "position": { "type": "integer", "description": "Where the output ends." },
+            "missed": { "type": "boolean", "description": "Some of this output was already discarded." }
           }
         }
       },
       {
         "name": "wait_shell",
-        "description": "Wait until a command you typed has finished (`command`), or a shell prints one of `text`, prints nothing for `quietMs`, or exits. Pass the `position` type_shell returned as `since`, so what happened before this call counts. The echo of what you typed is output too: wait for text your command line does not contain. For a full-screen program use `quietMs`, then read_shell.",
+        "description": "Wait until a command you typed has finished (`command`), or a shell prints one of `text`, prints nothing for `quietMs`, or exits. type_shell already waits for the shell to settle: use this for what takes longer. Pass the `since` type_shell returned, so what happened before this call counts. The echo of what you typed is output too: wait for text your command line does not contain. For a program that draws a screen use `quietMs`.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -207,7 +261,7 @@
         "outputSchema": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["shell", "link", "state", "reason", "match", "commands", "untracked", "alreadyOnScreen", "output", "position", "missed"],
+          "required": ["shell", "link", "state", "reason", "match", "commands", "untracked", "alreadyOnScreen", "view", "text", "from", "cursor", "rows", "scrollback", "fullScreen", "position", "missed"],
           "properties": {
             "shell": { "type": "string" },
             "link": { "type": "string", "description": "Opens this shell for the user." },
@@ -252,7 +306,19 @@
               "description": "Why command could not end this wait."
             },
             "alreadyOnScreen": { "type": "boolean", "description": "A wanted text was on the screen when the wait began." },
-            "output": { "type": "string", "description": "Everything printed after since." },
+            "view": { "type": "string", "enum": ["screen", "output"] },
+            "text": { "type": "string", "description": "A screen: one line per row, the cursor's is line scrollback + cursor.row. Output: everything after from." },
+            "from": { "type": ["integer", "null"], "description": "The position where text starts; null for a screen." },
+            "cursor": {
+              "type": ["object", "null"],
+              "additionalProperties": false,
+              "required": ["row", "col"],
+              "properties": { "row": { "type": "integer" }, "col": { "type": "integer" } },
+              "description": "On the screen, from 1; null for output."
+            },
+            "rows": { "type": ["integer", "null"], "description": "The screen's height; null for output." },
+            "scrollback": { "type": ["integer", "null"], "description": "Lines of text above the screen; null for output." },
+            "fullScreen": { "type": "boolean" },
             "position": { "type": "integer", "description": "Pass it as since to continue from here." },
             "missed": { "type": "boolean", "description": "Some of this output was already discarded." }
           }

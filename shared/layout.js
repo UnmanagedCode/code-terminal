@@ -7,7 +7,8 @@ export const RATIO_MIN = 0.1;
 export const RATIO_MAX = 0.9;
 
 const PANE_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+// A shell's id, as the backend's session manager makes it.
+export const SHELL_ID_RE = /^[0-9a-f]{8}$/;
 
 const isObject = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
 const hasExactly = (o, keys) => Object.keys(o).length === keys.length && keys.every((k) => Object.hasOwn(o, k));
@@ -26,7 +27,7 @@ export function validateLayout(tree) {
       if (typeof n.id !== 'string' || !PANE_ID_RE.test(n.id)) return 'a pane id is 1-64 letters, digits, _ or -';
       if (ids.has(n.id)) return `pane id ${n.id} is used twice`;
       ids.add(n.id);
-      if (n.sessionId !== null && (typeof n.sessionId !== 'string' || !UUID_RE.test(n.sessionId))) return 'a pane sessionId is a UUID or null';
+      if (n.sessionId !== null && (typeof n.sessionId !== 'string' || !SHELL_ID_RE.test(n.sessionId))) return 'a pane sessionId is a shell id (8 hex characters) or null';
     } else if (n.kind === 'split') {
       if (!hasExactly(n, ['kind', 'dir', 'ratio', 'a', 'b'])) return 'a split has exactly kind, dir, ratio, a, b';
       if (n.dir !== 'row' && n.dir !== 'col') return 'a split dir is row or col';

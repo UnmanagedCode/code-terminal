@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { LOOKUP_TIMEOUT_MS } from '../lib/ccClient.js';
 import { WAIT_MAX_MS, createTools } from '../lib/tools.js';
+import { QUIET_RUNNING_MS, QUIET_SETTLED_MS, STEP_QUIET_MS } from '../lib/shellType.js';
 import { VIEWS } from '../lib/toolViews.js';
 import { callTool, toolHarness, until } from './helpers.mjs';
 import { schemaErrors } from './schemaCheck.mjs';
@@ -43,12 +44,20 @@ test('the longest wait plus the caller lookup fits in cc\'s deadline for a call'
   assert.ok(WAIT_MAX_MS + LOOKUP_TIMEOUT_MS < manifest.mcp.timeoutMs);
 });
 
+// Invariant: agents choose quietMs by the waits they are told of, so those are the ones used.
+test('the waits type_shell\'s descriptions name are the ones the code uses', () => {
+  const { quietMs, steps } = tool('type_shell').inputSchema.properties;
+  const named = (text, pattern) => pattern.exec(text)?.slice(1).map(Number);
+  assert.deepEqual(named(steps.description, /typed after (\d+) ms of silence/), [STEP_QUIET_MS]);
+  assert.deepEqual(named(quietMs.description, /Omitted: (\d+), or (\d+) while a command runs/), [QUIET_SETTLED_MS, QUIET_RUNNING_MS]);
+});
+
 // Invariant: every reason the tracker can give passes the schema and has a sentence of its own.
 test('each way a command wait ends passes the outputSchema and has a text view', () => {
   const { untracked: { enum: reasons } } = tool('wait_shell').outputSchema.properties;
   const base = {
     shell: 's', link: 'l', state: { kind: 'running', code: null, signal: null, error: null }, match: null, alreadyOnScreen: false,
-    output: 'out', position: 3, missed: false, commands: [{ exitCode: 0, output: 'a' }, { exitCode: null, output: '' }],
+    view: 'output', text: 'out', from: 0, cursor: null, rows: null, scrollback: null, fullScreen: false, position: 3, missed: false, commands: [{ exitCode: 0, output: 'a' }, { exitCode: null, output: '' }],
   };
   for (const why of ['unsupported', 'program-running', 'user-typed', 'other-input', 'not-started', 'full-screen']) assert.ok(reasons.includes(why), why);
   const seen = new Set();
@@ -59,6 +68,31 @@ test('each way a command wait ends passes the outputSchema and has a text view',
     assert.ok(first && !first.includes('undefined') && !seen.has(first), first);
     seen.add(first);
   }
+});
+
+test('each way a type_shell call ends passes the outputSchema and has a text view', () => {
+  const { properties } = tool('type_shell').outputSchema;
+  const screen = { view: 'screen', text: 'a\n\n', from: null, cursor: { row: 1, col: 2 }, rows: 3, scrollback: 0, fullScreen: true };
+  const output = { view: 'output', text: 'out', from: 0, cursor: null, rows: null, scrollback: null, fullScreen: false };
+  const base = { shell: 's', link: 'l', state: { kind: 'running', code: null, signal: null, error: null }, title: '', since: 0, position: 3, missed: false };
+  const seen = new Set();
+  for (const reason of properties.reason.enum) {
+    // These are why a sequence stopped; a finished command or silence never is.
+    const stops = ['exit', 'timeout', 'user-typed', 'other-input', 'access'].includes(reason);
+    const only = ['user-typed', 'other-input', 'access'].includes(reason);
+    for (const unsent of [...(only ? [] : [0]), ...(stops ? [2] : [])]) {
+      for (const shows of [screen, output]) {
+        for (const untracked of properties.untracked.enum) {
+          const r = { ...base, ...shows, reason, sent: 1, unsent, untracked, running: untracked === null, commands: reason === 'command' ? [{ exitCode: 0, output: 'a' }] : [] };
+          assert.deepEqual(schemaErrors(tool('type_shell').outputSchema, r), [], reason);
+          const text = VIEWS.type_shell(r);
+          assert.doesNotMatch(text, /undefined|null/, reason);
+          seen.add(text.split(' s: ')[0]);
+        }
+      }
+    }
+  }
+  assert.equal(seen.size, 4 + 5, 'each way has words of its own');
 });
 
 test('every kind of result of every tool passes its outputSchema, and has a text view', async () => {
@@ -82,7 +116,7 @@ test('every kind of result of every tool passes its outputSchema, and has a text
     const shell = opened.shell;
     await h.setAccess((await h.openAsUser()).shell, 'read');
     await check('private and open shells', 'list_shells', {});
-    await check('type', 'type_shell', { shell, text: 'x' });
+    await check('type', 'type_shell', { shell, text: 'x', quietMs: 100 });
     await check('screen', 'read_shell', { shell });
     await check('output', 'read_shell', { shell, since: 0 });
     await check('timeout', 'wait_shell', { shell, timeoutMs: 1 });
@@ -96,8 +130,13 @@ test('every kind of result of every tool passes its outputSchema, and has a text
       assert.equal(r.reason, 'exit');
       if (why === 'failure') assert.deepEqual(r.state, { kind: 'failed', code: null, signal: null, error: 'ETRANSPORT: provider died' });
     }
-    const typed = (await h.use('main', 'type_shell', { shell, text: 'x\n' })).position;
+    const typed = (await h.use('main', 'type_shell', { shell, text: 'x\n', quietMs: 100 })).since;
     assert.equal((await check('unsupported', 'wait_shell', { shell, since: typed, command: true })).untracked, 'unsupported');
+    await check('steps', 'type_shell', { shell, steps: [{ text: 'x' }, { keys: ['Enter'], quietMs: 100 }] });
+    h.fake.terminals[0].ws.send(Buffer.from('\x1b[2J\x1b[Htop'));
+    for (const [name, args] of [['type_shell', { shell, text: 'x', quietMs: 100 }], ['wait_shell', { shell, quietMs: 100, since: 0 }], ['read_shell', { shell, lines: 5 }]]) {
+      assert.equal((await check(`${name}, a screen`, name, args)).view, name === 'type_shell' ? 'output' : 'screen');
+    }
     await check('ended shells', 'list_shells', {});
     await check('close', 'close_shell', { shell }, false);
   } finally { await h.close(); }

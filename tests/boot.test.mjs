@@ -77,6 +77,25 @@ test('legacy plus an absent data dir is moved before the backend listens', async
   }
 });
 
+// Invariant: stored layouts name shells by ids the layout store accepts by the time the backend listens, also in a store that has just moved.
+test('stored layouts get short shell ids before the backend listens', async () => {
+  const fake = await startFakeCc();
+  const root = tmpDir();
+  const legacy = path.join(root, '.code-terminal');
+  const dataDir = path.join(root, 'data');
+  fs.mkdirSync(path.join(legacy, 'layouts', 'alpha'), { recursive: true });
+  fs.writeFileSync(path.join(legacy, 'layouts', 'alpha', 'main.json'), JSON.stringify({ kind: 'pane', id: 'p1', sessionId: '0b7c1f5e-3c1a-4c1e-9d2a-1f2e3d4c5b6a' }));
+  const r = boot({ CONDUCTOR_URL: fake.url, CONDUCTOR_PLUGIN_DATA_DIR: dataDir, PROJECTS_ROOT: root, PORT: String(await freePort()) }, (o) => /listening/.test(o));
+  try {
+    await r.done;
+    assert.match(r.stdout, /listening/);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(dataDir, 'layouts', 'alpha', 'main.json'), 'utf8')).sessionId, '0b7c1f5e');
+  } finally {
+    r.child.kill('SIGKILL');
+    await fake.close?.();
+  }
+});
+
 // Invariant: standalone boot (no CONDUCTOR_URL) listens and never migrates, even with a legacy dir under PROJECTS_ROOT.
 test('standalone boot listens and leaves a legacy dir untouched', async () => {
   const root = tmpDir();

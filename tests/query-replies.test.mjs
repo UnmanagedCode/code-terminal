@@ -87,7 +87,7 @@ test('a page that attaches at any byte shows what the mirror shows, and each que
       const what = `old: ${old}, attached at ${at}`;
       assert.deepEqual(cellsOf(p.term), cellsOf(whole), what);
       const { text, cursor } = s.screen();
-      assert.deepEqual([text, cursor], [['abHELLO—é漢😀', 'cde   f', '', '    ghij'].join('\n'), { row: 4, col: 9 }], what);
+      assert.deepEqual([text, cursor], [['abHELLO—é漢😀', 'cde   f', '', '    ghij', '', '', '', '', '', ''].join('\n'), { row: 4, col: 9 }], what);
       assert.equal(sent(), replies, what);
       s.kill();
     }
@@ -106,7 +106,7 @@ test('a page gets the cursor where it is, also when the text ends at the right e
     const { text, cursor } = s.screen();
     const b = p.term.buffer.active;
     assert.deepEqual({ row: b.cursorY + 1, col: Math.min(b.cursorX + 1, 40) }, cursor, JSON.stringify(move));
-    assert.equal(Array.from({ length: 10 }, (_, y) => b.getLine(y).translateToString(true)).join('\n').trimEnd(), text, JSON.stringify(move));
+    assert.equal(Array.from({ length: 10 }, (_, y) => b.getLine(y).translateToString(true)).join('\n'), text, JSON.stringify(move));
     s.kill();
   }
 });
