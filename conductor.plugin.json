@@ -167,7 +167,7 @@
       },
       {
         "name": "type_shell",
-        "description": "Type into a shell, wait until it settles, and get what it shows: a finished command's exit code and output, the screen of a program that draws one, else what was printed. Silence counts as settled, so a command may still be running; the result says so. Leave passwords to the user: ask them to type those in the shell.",
+        "description": "Type into a shell, wait until it settles, and get what it shows: a finished command's exit code and output, the screen of a program that draws one, else what was printed. Silence counts as settled, so a command may still be running. Leave passwords to the user: ask them to type those in the shell.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -177,7 +177,7 @@
             "quietMs": { "type": "integer", "description": "Silence that counts as settled, 100-60000. Omitted: 500, or 2000 while a command runs that has drawn no screen." },
             "steps": {
               "type": "array",
-              "items": { "type": "object" },
+              "items": { "type": "object", "description": "{text, keys, quietMs}, each as above" },
               "description": "Instead of text, keys and quietMs: several of them, in order, each typed after 150 ms of silence or the quietMs of the step before. Start a new step after Escape, and after a key that opens a prompt inside a program (/ in more): sent together, they can be misread."
             },
             "timeoutMs": { "type": "integer", "description": "For the whole call, at most 100000; 30000 when omitted." }

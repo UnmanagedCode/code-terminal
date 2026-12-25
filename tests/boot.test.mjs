@@ -77,7 +77,7 @@ test('legacy plus an absent data dir is moved before the backend listens', async
   }
 });
 
-// Invariant: stored layouts name shells by today's ids by the time the backend listens, also in a store that has just moved.
+// Invariant: stored layouts name shells by ids the layout store accepts by the time the backend listens, also in a store that has just moved.
 test('stored layouts get short shell ids before the backend listens', async () => {
   const fake = await startFakeCc();
   const root = tmpDir();

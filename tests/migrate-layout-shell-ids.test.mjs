@@ -46,6 +46,15 @@ test('a second run, a layout with short ids and an absent store write nothing', 
   assert.ok(fs.readFileSync(s.at('gamma/main.json'), 'utf8').endsWith('\n'));
 });
 
+// Invariant: only files the layout store reads are touched.
+test('files directly under layouts/ and others beside a layout stay as they are, without a warning', () => {
+  const others = { 'alpha.json': pane('p', A), 'main.json': pane('p', B), 'broken.json': '{', 'alpha/other.json': pane('p', A), 'alpha/worktrees/feat.json.1.tmp': pane('p', A) };
+  const s = setup(others);
+  s.run();
+  for (const [rel, body] of Object.entries(others)) assert.equal(fs.readFileSync(s.at(rel), 'utf8'), typeof body === 'string' ? body : JSON.stringify(body), rel);
+  assert.deepEqual(s.lines, { log: [], warn: [] });
+});
+
 test('an unparsable file is kept and named in a warning, and the others are still migrated', async () => {
   const s = setup({ 'alpha/main.json': `{"sessionId":"${A}"`, 'beta/main.json': pane('p', B) });
   s.run();

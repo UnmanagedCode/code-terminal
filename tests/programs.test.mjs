@@ -40,7 +40,7 @@ for (const name of Object.keys(SHELLS)) {
 
     it('a shell that ends in the middle of the steps stops the rest', async (s) => {
       const r = await s.use('type_shell', { steps: [{ text: 'echo a\n' }, { text: 'exit 3\n', quietMs: 5000 }, { text: 'echo never\n' }] });
-      assert.deepEqual([r.reason, r.sent, r.unsent, r.state.code], ['exit', 2, 1, 3]);
+      assert.deepEqual([r.reason, r.sent, r.unsent, r.state.code, r.running], ['exit', 2, 1, 3, false]);
       assert.deepEqual(r.commands, [{ exitCode: 0, output: 'a\n' }]);
     });
 
@@ -51,6 +51,22 @@ for (const name of Object.keys(SHELLS)) {
       assert.deepEqual([end.reason, end.fullScreen], ['quiet', false]);
       assert.deepEqual((await s.use('wait_shell', { command: true, since: r.since })).commands.map((c) => c.exitCode), [0]);
     });
+
+    it('a full-screen program started and answered in one call gives its result to a wait from since', async (s) => {
+      const r = await s.use('type_shell', { steps: [{ text: "printf '\\033[?1049h'; read x; read y; printf '\\033[?1049l'; (exit 6)\n" }, { text: 'a\n' }] });
+      assert.deepEqual([r.fullScreen, r.running], [true, false]);
+      s.agent('\r');
+      await s.prompt(r.since);
+      const end = await s.use('wait_shell', { command: true, since: r.since });
+      assert.deepEqual([end.reason, end.commands.map((c) => c.exitCode)], ['command', [6]]);
+    });
+
+    it('a command typed at an empty prompt right after clear is running and gives output', async (s) => {
+      await s.use('type_shell', { text: "PS1=''; clear\n" });
+      const r = await s.use('type_shell', { text: 'read -r x\n' });
+      assert.deepEqual([r.reason, r.running, r.view], ['quiet', true, 'output']);
+      s.agent('\r');
+    }, needs('clear'));
 
     it('more finds a pattern when / and the pattern are two steps', async (s) => {
       fs.writeFileSync(path.join(s.home, 'log'), Array.from({ length: 300 }, (_, i) => `line ${i}${i === 200 ? ' NEEDLE' : ''}\n`).join(''));

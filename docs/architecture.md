@@ -19,7 +19,7 @@ cc is only the byte pipe: the backend owns sessions, scrollback and reattach. A 
 |---|---|
 | `config.js` | `PORT`, `CONDUCTOR_URL`, `CONDUCTOR_PLUGIN_DATA_DIR` → `{port, conductorUrl, dataDir}`; standalone without `CONDUCTOR_URL`; throws when `CONDUCTOR_URL` is set without an absolute data dir |
 | `migrateLegacyDataDir.js` | run at boot before the store opens; moves a legacy store found in the projects root into the data dir; idempotent; refuses a non-empty data dir |
-| `migrateLayoutShellIds.js` | run at boot after it; shortens the UUIDs stored layouts name shells by to ids of today's form; idempotent; leaves a file that is not JSON and warns; a failed write stops the boot |
+| `migrateLayoutShellIds.js` | run at boot after it; shortens the UUIDs that stored layouts name shells by to their first 8 characters, a valid [shell id](protocol.md#layouts); idempotent; leaves a file that is not JSON and warns; a failed write stops the boot |
 | `requestGuard.js` | `requestRefusal`: the Origin/Host rule for upgrades and API requests; `toolCallRefusal`: the rule for cc's tool calls |
 | `securityHeaders.js` | `CSP` and `SECURITY_HEADERS`, sent on every response |
 | `refusal.js` | `Refusal`: a status + `{code, error}`, cc's or the plugin's |
@@ -28,7 +28,7 @@ cc is only the byte pipe: the backend owns sessions, scrollback and reattach. A 
 | `shellLaunch.js` + `shell/` | integration install per System; `buildSpec` |
 | `session.js` | one terminal: upstream socket, headless mirror, output log, access level, one client, agent input, state, change events, backpressure |
 | `wholeOutput.js` | cuts the output into whole characters and whole escape sequences before it reaches the mirror and the page |
-| `outputLog.js` | the output as plain text with absolute positions, bounded; reports OSC strings with their position, and where the cursor last jumped |
+| `outputLog.js` | the output as plain text with absolute positions, bounded; reports OSC strings with their position, and where and how often the cursor was put at a place on the screen |
 | `userLine.js` | whether the user has an unfinished line; whether input held a key press and a submitted line |
 | `commandTracker.js` | which finished commands belong to an agent's input, from the shell's marks and what was typed; no I/O, injected clock |
 | `terminalColors.js` | answers colour queries for the mirror |

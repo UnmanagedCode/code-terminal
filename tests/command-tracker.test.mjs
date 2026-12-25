@@ -47,6 +47,29 @@ test('a command is the agent\'s with its exit code and output, once the prompt i
   assert.deepEqual(s.status(r), [true, null, [[3, 'built\n']]], 'later commands change nothing');
 });
 
+// Invariant: `pending` is true exactly while a result can still come, whatever the reason given for the moment.
+test('pending tells the reasons that hold for the moment from the ones that stay', () => {
+  const early = setup();
+  const first = early.agent('x\r');
+  early.wait(FIRST_PROMPT_MS);
+  const pending = (s, r, opts) => { const { done, untracked, pending: p } = s.tracker.status(r, opts); return [done, untracked, p]; };
+  assert.deepEqual(pending(early, first), [false, 'unsupported', true]);
+
+  const s = setup().ready();
+  const r = s.agent('x\r');
+  assert.deepEqual(pending(s, r), [false, null, true]);
+  s.wait(NOT_STARTED_MS);
+  assert.deepEqual(pending(s, r), [false, 'not-started', true]);
+  s.mark('C');
+  assert.deepEqual(pending(s, r, { fullScreen: true }), [false, 'full-screen', true]);
+  assert.deepEqual(pending(s, s.agent('y\r')), [false, 'program-running', false]);
+  s.prompt();
+  assert.deepEqual(pending(s, r), [true, null, false]);
+
+  const none = setup({ reportsCommands: false });
+  assert.deepEqual(pending(none, none.agent('x\r')), [false, 'unsupported', false]);
+});
+
 test('output ends at the end mark when the shell prints one', () => {
   const s = setup().ready();
   const r = s.agent();

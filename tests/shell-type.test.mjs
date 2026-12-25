@@ -218,6 +218,64 @@ test('made private between the steps or in the last wait, the call is refused, s
   assert.equal(ended.w.error.code, 'SHELL_PRIVATE', 'private wins over everything else');
 });
 
+const retake = (level) => (s) => { s.session.setAccess(level); s.session.setAccess('type'); };
+
+// Invariant: access lowered once during a call ends the typing for good, however soon it is given back and wherever the call stands.
+test('access lowered and raised again stops the sequence like access that stays lowered', async () => {
+  for (const [level, check] of [
+    ['read', (r) => assert.deepEqual(typedOf(r.result), [1, 2, 'access'])],
+    ['private', (r) => { assert.equal(r.result, null); assert.equal(r.error.code, 'SHELL_PRIVATE'); assert.ok(r.error.error.includes('1 of 3 steps')); }],
+  ]) {
+    const inWait = await interrupted((s) => { s.print('PRIVATE-TEXT'); retake(level)(s); });
+    check(inWait.w);
+    assert.equal(inWait.atOnce, true);
+    assert.deepEqual([inWait.writes(), inWait.left], [['one'], [0, 0]]);
+
+    const inFlush = await ready();
+    const w = await inFlush.type(THREE);
+    inFlush.clock.advance(STEP_QUIET_MS);
+    await Promise.resolve();
+    retake(level)(inFlush);
+    await inFlush.pass(60_000);
+    check(w);
+    assert.deepEqual(inFlush.writes(), ['one']);
+  }
+});
+
+test('access lowered and raised while the mirror catches up before the first step refuses the call, with nothing typed', async () => {
+  for (const [level, code] of [['read', 'SHELL_READ_ONLY'], ['private', 'SHELL_PRIVATE']]) {
+    const s = await ready();
+    // Access changes as the call begins to wait for the mirror.
+    const flush = s.session.flush.bind(s.session);
+    s.session.flush = (look) => { s.session.flush = flush; retake(level)(s); return flush(look); };
+    await assert.rejects(s.call('type_shell', THREE), (e) => e.code === code);
+    await s.pass(60_000);
+    assert.deepEqual(s.writes(), []);
+    await s.type({ text: 'x' });
+    assert.deepEqual(s.writes(), ['x'], 'a new call goes by the level it finds');
+  }
+});
+
+test('made private and shared again after the last step, typing and waiting still end with the refusal', async () => {
+  for (const flushing of [false, true]) {
+    for (const [tool, args] of [['type_shell', { text: 'one', quietMs: 200 }], ['wait_shell', { quietMs: 200 }]]) {
+      const s = await ready();
+      const call = s.call(tool, args).then((r) => ({ r }), (e) => ({ e }));
+      await s.turns();
+      if (flushing) {
+        s.clock.advance(200);
+        await Promise.resolve();
+      }
+      s.print('PRIVATE-TEXT');
+      retake('private')(s);
+      await s.pass(60_000);
+      const { e } = await call;
+      assert.equal(e?.code, 'SHELL_PRIVATE', `${tool}, flushing: ${flushing}`);
+      assert.doesNotMatch(e.error, /PRIVATE-TEXT/);
+    }
+  }
+});
+
 // The mirror parses in its own time, so the user can act between a wait's end and what follows it.
 test('what happens while the mirror catches up counts: before a send, and before the result', async () => {
   for (const [event, check] of [
@@ -331,6 +389,15 @@ test('a hang-up sends nothing more and leaves no timer and no listener', async (
     assert.equal(s.writes().length, typed);
     assert.deepEqual([s.clock.pending(), s.listeners(), getEventListeners(hangup.signal, 'abort').length], [0, 0, 0]);
   }
+  // After everything was sent.
+  const last = await ready();
+  const hangup = new AbortController();
+  const gone = await last.type({ text: 'one\n' }, { signal: hangup.signal });
+  assert.deepEqual([gone.settled, last.clock.pending(), last.listeners()], [false, 1, 1]);
+  hangup.abort(new Error('gone'));
+  await last.turns();
+  assert.equal(gone.error?.message, 'gone');
+  assert.deepEqual([last.clock.pending(), last.listeners(), getEventListeners(hangup.signal, 'abort').length, last.writes()], [0, 0, 0, ['one\r']]);
   const s = await ready();
   const w = await s.type({ text: 'one' }, { signal: AbortSignal.abort(new Error('gone')) });
   assert.deepEqual([w.error?.message, s.writes()], ['gone', []]);
@@ -379,6 +446,84 @@ test('since belongs to the command still running, else to the last Enter, else t
   await c.pass(STEP_QUIET_MS);
   await c.pass(QUIET_SETTLED_MS);
   assert.equal(z.result.since, c.session.output.end);
+});
+
+// Invariant: the agreed rule for `since` holds for each command that can still give a result, whatever `untracked` says for the moment.
+test('since reaches a command whose result is only out of reach for the moment', async () => {
+  // Full-screen, and answered in the same call.
+  const a = await ready();
+  const full = await a.type({ steps: [step('tui\n'), step('a\n')] });
+  a.print(`tui\r\n${MARK('C')}\x1b[?1049h`);
+  await a.pass(STEP_QUIET_MS);
+  a.print('a');
+  await a.pass(QUIET_SETTLED_MS);
+  assert.deepEqual([full.result.running, full.result.since], [false, 2]);
+  a.print(`\x1b[?1049l${PROMPT(6)}`);
+  assert.deepEqual((await waitFor(a, full.result.since)).commands.map((c) => c.exitCode), [6]);
+
+  // Not started, because a quote is open, with a later step that presses no Enter.
+  const b = await ready();
+  const quote = await b.type({ steps: [step('echo "x\n'), step('y')], timeoutMs: 20_000 });
+  b.print('echo "x\r\n> ');
+  await b.pass(STEP_QUIET_MS);
+  b.print('y');
+  for (let ms = 0; ms < 6000; ms += 400) { b.print('.'); await b.pass(400); }
+  await b.pass(QUIET_SETTLED_MS);
+  assert.deepEqual([quote.result.untracked, quote.result.running, quote.result.since], ['not-started', false, 2]);
+  b.print(PROMPT(0));
+  assert.deepEqual((await waitFor(b, quote.result.since)).reason, 'command');
+
+  // Typed long before the first prompt, which comes after all.
+  const c = setup();
+  await c.pass(20_000);
+  const early = await c.type({ steps: [step('x\n'), step('y')] });
+  await c.pass(STEP_QUIET_MS);
+  await c.pass(QUIET_SETTLED_MS);
+  assert.deepEqual([early.result.untracked, early.result.running, early.result.since], ['unsupported', false, 0]);
+  c.print(`${PROMPT(0, 1)}${MARK('C')}${PROMPT(7)}`);
+  assert.deepEqual((await waitFor(c, early.result.since)).commands.map((x) => x.exitCode), [7]);
+});
+
+test('nothing is running in a shell that has ended', async () => {
+  for (const args of [{ text: 'exit 3\n' }, { steps: [step('exit 3\n'), step('more')] }]) {
+    const s = await ready();
+    const w = await s.type(args);
+    s.print(`exit 3\r\n${MARK('C')}`);
+    s.end(3);
+    await s.turns();
+    assert.deepEqual([w.result.reason, w.result.running], ['exit', false]);
+    assert.doesNotMatch(VIEWS.type_shell(w.result), /running/i);
+  }
+});
+
+// Invariant: only what comes after an input is its doing, also when nothing was printed in between.
+test('a cursor move just before the call makes neither a screen nor a sooner end', async () => {
+  const s = await ready();
+  s.print('clear\r\n\x1b[H\x1b[2J');
+  await s.pass(10_000);
+  const wait = async (args) => {
+    const call = s.call('wait_shell', { quietMs: 100, ...args });
+    await s.turns();
+    await s.pass(100);
+    return call;
+  };
+  assert.equal((await wait({})).view, 'output', 'nor for a wait without since');
+  const w = await s.type({ text: 'x\n' });
+  s.print(MARK('C'));
+  await s.pass(QUIET_RUNNING_MS - 1);
+  assert.equal(w.settled, false);
+  await s.pass(1);
+  assert.deepEqual([w.result.reason, w.result.view, w.result.running], ['quiet', 'output', true]);
+  s.print(PROMPT(0));
+  assert.equal((await waitFor(s, w.result.since)).view, 'output');
+  // The same position, but the move comes after the input.
+  s.print('\r\n\x1b[H');
+  await s.pass(10_000);
+  const drawn = await s.type({ text: 'y' });
+  s.print('\x1b[H');
+  await s.pass(QUIET_SETTLED_MS);
+  assert.equal(drawn.result.view, 'screen');
+  assert.equal((await wait({ since: drawn.result.since })).view, 'screen');
 });
 
 test('the result holds the output from the first step on, and the commands of all steps', async () => {

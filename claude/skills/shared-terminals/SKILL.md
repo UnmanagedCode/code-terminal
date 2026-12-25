@@ -33,7 +33,7 @@ After `untracked: full-screen`, once the program has quit, the same wait returns
 ## From run_code
 Script the shell with `run_code` when you know the keys but must repeat or branch on what it shows, or need only a few lines of it. Results are JSON, with `text` uncut. A fixed sequence needs only `steps`. Use direct calls when you must read the screen to choose the next step, or when the user has to type.
 
-Page the log open in `more` to the first error:
+Page on through the log open in `more`, to the next page with an error:
 ```js
 const shell = '3f9a1c07';
 let r;

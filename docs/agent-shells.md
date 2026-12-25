@@ -20,7 +20,7 @@ Each shell has one level (`ACCESS_LEVELS`, `shared/terminal.js`), least first:
 
 - **Start:** a shell the user opens (**Restart** included) is `private`; one an agent opens is `type`.
 - **Change:** only `PUT /api/sessions/:id/access` ([protocol](protocol.md#rest)). No tool changes a level. The page's [switch](features.md#the-access-switch) does.
-- Raising a level shares everything the shell has printed, cleared text included, back to the oldest output still kept. Lowering applies to the next call, and `private` ends a wait in progress.
+- Raising a level shares everything the shell has printed, cleared text included, back to the oldest output still kept. Lowering applies to the next call, and `private` ends a call that waits or types, also when the shell is shared again before the call is over.
 - Levels live in memory: a plugin restart loses them, with the shells.
 
 ## Scope
@@ -77,7 +77,7 @@ After the last step the call ends with the first of these:
 
 | What happened | The call returns |
 |---|---|
-| the shell became private | `SHELL_PRIVATE`, with how many steps were typed and no shell text; also during the last wait |
+| the user made the shell private | `SHELL_PRIVATE`, with how many steps were typed and no shell text; also during the last wait |
 | the shell ended | `reason: exit` |
 | the user lowered access to `read` | `reason: access` |
 | the user pressed any key since the first step was sent, Enter and Ctrl+C included | `reason: user-typed` |
@@ -86,15 +86,16 @@ After the last step the call ends with the first of these:
 | cc hung up | nothing |
 
 - Such a stop comes at once, not after the silence. `sent` and `unsent` count the steps; the rest of the result is as usual.
-- The first step is refused instead, with the codes under [Refusals](#refusals).
+- **Lowered access is not forgotten:** the user raising it again, at once or later, does not let the call go on.
+- The first step is refused instead, with the codes under [Refusals](#refusals); there too, access lowered since the call reached the shell counts, also when it was raised again.
 - In the last wait everything is typed already, so the user typing or lowering access to `read` does not end it.
 
 | Field | Holds |
 |---|---|
 | `commands` | the finished commands of every step, as in `wait_shell` |
-| `running` | a command of this call is still tracked and unfinished |
+| `running` | a command of this call is still tracked and unfinished; never in a shell that has ended |
 | `untracked` | why the result of an input is not in `commands`; of several, the latest input's reason |
-| `since` | what to pass to `wait_shell`: where the input of the command that is still running was sent; with none, that of the last step that pressed Enter; with none, that of the last step |
+| `since` | what to pass to `wait_shell`: where the input was sent whose command can still give a result, also while `untracked` says `full-screen`, `not-started` or, before the first prompt, `unsupported`; with none, that of the last step that pressed Enter; with none, that of the last step |
 
 ## What a result shows
 
@@ -107,12 +108,12 @@ After the last step the call ends with the first of these:
 | `cursor` | `{row, col}`, from 1; row 1 is the top of the screen. It can stand to the right of its line's end | `null` |
 | `rows`, `scrollback` | the screen's height; how many lines of `text` are above the screen | `null` |
 
-- **`type_shell` and `wait_shell`** give the screen when a full-screen program shows, or when the cursor was put at a row and column (CSI `H` or `f`) since the first step was sent, or since `since`. That covers `top`, which never goes full-screen, and a vim that has just quit. Otherwise they give the output.
+- **`type_shell` and `wait_shell`** give the screen when a full-screen program shows, or when the cursor was put at a row and column (CSI `H` or `f`) since the first step was sent, or since `since`. A move at the very position of an input counts only when it came after the input. That covers `top`, which never goes full-screen, and a vim that has just quit. Otherwise they give the output.
 - **`read_shell`** gives the output with `since`, else the screen.
 
 **Text view** (`lib/toolViews.js`):
 
-- **Repeated rows:** three or more identical rows of a screen become `[rows 3-62: ~]`, or `[rows 3-62: empty]`, numbered as `cursor.row`. Scrollback lines, shown under `--- scrollback, N lines`, become `[N lines: …]`. Nothing is dropped: the marker holds the row's text.
+- **Repeated rows:** three or more identical rows of a screen become `[rows 3-62: ~]`, or `[rows 3-62: empty]`, numbered as `cursor.row`. Scrollback lines, shown under `--- scrollback, N lines`, become `[N lines: …]`. Nothing is dropped: the marker holds the row's text. A single row that itself reads like a marker, or like `--- screen`, gets one too: `[rows 4-4: [rows 2-4: Y]]`. Rows that read `empty` are never collapsed.
 - **Limits:** the last `RECENT_MAX_CHARS` characters of output from `type_shell` and `wait_shell`, shared by the outputs of several commands, and of a matched line; the last `VIEW_MAX_CHARS` of a screen and of what `read_shell` returns. A cut text says how much is missing and which call returns it.
 - **A finished command** shows its exit code and its own output; beside a screen, the exit code only.
 
@@ -126,7 +127,7 @@ Answered as `{error, code, details?}`; `details` is `{shell, link}` when one she
 | `PLAN_MODE` | open, type or close in plan mode | put the step in the plan |
 | `SHELL_UNKNOWN` | no such shell in scope (the same answer for both) | `list_shells` |
 | `SHELL_PRIVATE` | read, wait, type or close on a private shell, or one that became private during the call | ask the user to raise its access |
-| `SHELL_READ_ONLY` | type or close at `read` | ask the user to allow typing |
+| `SHELL_READ_ONLY` | type or close at `read`, or access lowered to it before the first step | ask the user to allow typing |
 | `SHELL_USER_OPENED` | close on a shell the user opened | ask the user to close it |
 | `SHELL_NOT_RUNNING` | type into an ended shell | open a new one |
 | `USER_TYPING` | the user has an unfinished line; nothing was typed | ask the user to press Enter or Ctrl+C there, or use another shell |

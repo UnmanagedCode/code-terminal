@@ -11,6 +11,7 @@ const output = (text, more = {}) => ({ ...BASE, view: 'output', text, from: 100,
 const typed = (r) => VIEWS.type_shell({ sent: 1, unsent: 0, reason: 'quiet', running: false, since: 100, ...r });
 const waited = (r) => VIEWS.wait_shell({ reason: 'quiet', match: null, alreadyOnScreen: false, ...r });
 
+const LIKE_MARKER = /^(\[.*\]|--- screen)$/;
 // The rows a text view stands for: every marker replaced by the rows it names.
 function expand(text) {
   const parts = { above: [], rows: [] };
@@ -25,7 +26,7 @@ function expand(text) {
     if (!m) { into.push(line); continue; }
     if (m[1]) assert.equal(Number(m[1]), into.length + 1, `${line} names the wrong row`);
     const n = m[1] ? Number(m[2]) - Number(m[1]) + 1 : Number(m[3]);
-    assert.ok(n >= 3, `a run of ${n} was collapsed`);
+    assert.ok(n >= 3 || LIKE_MARKER.test(m[4]), `a run of ${n} was collapsed`);
     into.push(...Array(n).fill(m[4] === 'empty' ? '' : m[4]));
   }
   return parts;
@@ -40,6 +41,8 @@ test('collapsing repeated rows is lossless, in every tool that shows a screen', 
     ['blank runs, also below the last text', ['a', ...blank(3), 'b', ...blank(2), 'c', ...blank(7)]],
     ['only blank rows', blank(24)],
     ['rows that read empty', ['empty', 'empty', 'empty', 'empty', ...blank(4)]],
+    ['rows that read like markers', ['X', 'X', 'X', '[rows 2-4: Y]', '[3 lines: Z]', '--- screen', '[9 earlier characters left out: x]', ...Array(4).fill('[rows 1-3: empty]'), '[rows 9-9: [rows 1-2: q]]']],
+    ['scrollback rows that read like markers', ['--- screen', 'a'], ['--- screen', '[3 lines: Z]', '[3 lines: Z]', ...Array(3).fill('--- screen'), '[rows 1-3: X]', 'z']],
     ['repeated text with leading spaces', [...Array(4).fill('  - x'), ...Array(3).fill(' - x')]],
     ['scrollback', ['a', ...blank(4)], ['s', ...Array(8).fill('same'), ...blank(3), 't']],
     ['a run on both sides of the screen\'s top', Array(5).fill('r'), Array(4).fill('r')],
@@ -49,6 +52,16 @@ test('collapsing repeated rows is lossless, in every tool that shows a screen', 
       assert.deepEqual(expand(text), { above: above ?? [], rows }, `${what}, ${tool}`);
     }
   }
+});
+
+// Invariant: two different screens never read the same, so a reader can trust every marker.
+test('a row that reads like a marker cannot pass for a run', () => {
+  const views = [
+    [['X', 'X', 'X', '[rows 2-4: Y]']], [['[rows 1-3: X]', 'Y', 'Y', 'Y']], [['X', 'X', 'X', 'Y']], [['', '', '', 'Y']], [['empty', 'empty', 'empty', 'Y']], [['[rows 1-3: empty]', 'Y']],
+    [['b', 'c'], ['a', '--- screen']], [['--- screen', 'c'], ['a', 'b']], [['c'], ['a', '--- screen', 'b']],
+    [['s'], ['[3 lines: X]', 'Y', 'Y', 'Y']], [['s'], ['X', 'X', 'X', '[3 lines: Y]']],
+  ].map(([rows, above]) => typed(screen(rows, above)).split('\n').slice(1).join('\n'));
+  assert.equal(new Set(views).size, views.length);
 });
 
 test('a long run costs one line, and shorter ones than three stay as they are', () => {
