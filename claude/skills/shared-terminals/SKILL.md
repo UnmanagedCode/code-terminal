@@ -19,14 +19,14 @@ Whenever you send the user to a shell (you opened it, they must type, you want i
 
 A private shell is shared by the switch in its pane header: ask for **Agents can read** to look, **Agents can type** to act. If you cannot tell which private shell they mean, link each and ask.
 
-No wait ends because they shared a shell or finished their unfinished line: ask them to tell you.
+No wait watches for them sharing a shell or finishing their unfinished line: ask them to tell you.
 
 ## Waiting
 - Something that stays running (a server or watcher you start, an `ssh` login): `text` for a line that shows it is up (for `ssh`, one only the far side prints) or that it failed, plus `command: true`, so an early exit ends the wait too.
 - Longer than one call allows: call again with the same `since`, the position `type_shell` returned, not the one the wait returned.
 - Inside SSH or a nested shell: `text` of the next prompt. A REPL may redraw its prompt while it echoes your line, so there wait for `text` only the result holds, or `quietMs`.
 
-Type the next command only after the last one has finished; a wait can also end by timeout. After Ctrl+C, first wait with `quietMs: 2000`.
+Type the next command only after the last one has finished, which neither a timeout nor `quiet` shows. After Ctrl+C, first wait with `quietMs: 2000`.
 
 After `untracked: full-screen`, once the program has quit, the same wait returns the result.
 
