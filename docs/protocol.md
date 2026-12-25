@@ -90,9 +90,10 @@ All under the plugin root (`/plugins/code-terminal/` inside cc). Bodies are JSON
 
 | Node | Keys (exactly) | Rules |
 |---|---|---|
-| pane | `kind: 'pane'`, `id`, `sessionId` | `id` 1–64 of `[A-Za-z0-9_-]`, unique in the tree; `sessionId` a UUID or `null` |
+| pane | `kind: 'pane'`, `id`, `sessionId` | `id` 1–64 of `[A-Za-z0-9_-]`, unique in the tree; `sessionId` a shell id or `null` |
 | split | `kind: 'split'`, `dir`, `ratio`, `a`, `b` | `dir` `row` (side by side) or `col` (stacked); `ratio` in `RATIO_MIN..RATIO_MAX`; `a`, `b` nodes |
 
+- **Shell id:** 8 lower-case hex characters (`SHELL_ID_RE`, `shared/layout.js`), random and unique among the backend's shells, ended ones included. It is a name, not a secret: `GET /api/sessions` lists them all, and what guards a shell is the [request guard](#request-guard), and for agents their [scope and the shell's access level](agent-shells.md#access).
 - A layout belongs to one checkout; the checkout (tab) decides where a pane's shell runs.
 - The serialized tree is capped at `LAYOUT_MAX_BYTES`; validation is iterative, so depth is bounded only by that cap.
 

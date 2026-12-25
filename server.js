@@ -8,6 +8,7 @@ import { createCcClient } from './lib/ccClient.js';
 import { loadConfig } from './lib/config.js';
 import { createCallers } from './lib/callers.js';
 import { createLayoutStore } from './lib/layoutStore.js';
+import { migrateLayoutShellIds } from './lib/migrateLayoutShellIds.js';
 import { migrateLegacyDataDir } from './lib/migrateLegacyDataDir.js';
 import { createMcpRoute } from './lib/mcpRoute.js';
 import { createPtyProbe } from './lib/ptyProbe.js';
@@ -99,7 +100,10 @@ export function createServer({ distDir = DEFAULT_DIST, conductorUrl = null, data
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const config = loadConfig();
-  if (config.dataDir) migrateLegacyDataDir({ projectsRoot: process.env.PROJECTS_ROOT ?? null, dataDir: config.dataDir, log: console });
+  if (config.dataDir) {
+    migrateLegacyDataDir({ projectsRoot: process.env.PROJECTS_ROOT ?? null, dataDir: config.dataDir, log: console });
+    migrateLayoutShellIds({ dataDir: config.dataDir, log: console });
+  }
   const server = createServer({ conductorUrl: config.conductorUrl, dataDir: config.dataDir });
   for (const sig of ['SIGTERM', 'SIGINT']) {
     process.once(sig, () => {

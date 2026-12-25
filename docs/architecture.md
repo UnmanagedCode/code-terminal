@@ -19,6 +19,7 @@ cc is only the byte pipe: the backend owns sessions, scrollback and reattach. A 
 |---|---|
 | `config.js` | `PORT`, `CONDUCTOR_URL`, `CONDUCTOR_PLUGIN_DATA_DIR` → `{port, conductorUrl, dataDir}`; standalone without `CONDUCTOR_URL`; throws when `CONDUCTOR_URL` is set without an absolute data dir |
 | `migrateLegacyDataDir.js` | run at boot before the store opens; moves a legacy store found in the projects root into the data dir; idempotent; refuses a non-empty data dir |
+| `migrateLayoutShellIds.js` | run at boot after it; shortens the UUIDs stored layouts name shells by to ids of today's form; idempotent; leaves a file that is not JSON and warns; a failed write stops the boot |
 | `requestGuard.js` | `requestRefusal`: the Origin/Host rule for upgrades and API requests; `toolCallRefusal`: the rule for cc's tool calls |
 | `securityHeaders.js` | `CSP` and `SECURITY_HEADERS`, sent on every response |
 | `refusal.js` | `Refusal`: a status + `{code, error}`, cc's or the plugin's |
@@ -31,7 +32,7 @@ cc is only the byte pipe: the backend owns sessions, scrollback and reattach. A 
 | `userLine.js` | whether the user has an unfinished line; whether input held a key press and a submitted line |
 | `commandTracker.js` | which finished commands belong to an agent's input, from the shell's marks and what was typed; no I/O, injected clock |
 | `terminalColors.js` | answers colour queries for the mirror |
-| `sessionManager.js` | the registry: create (location → spec → open), get, list, kill, killCheckout, closeAll; the limit on agent-opened shells |
+| `sessionManager.js` | the registry and its shell ids: create (location → spec → open), get, list, kill, killCheckout, closeAll; the limit on agent-opened shells |
 | `worktreeSweep.js` | closes agent shells of deleted worktrees |
 | `layoutStore.js` | per-checkout layout files (get, put, remove), atomic writes (a uniquely named temp file renamed over the old one) |
 | `api.js` | the REST router |
@@ -176,7 +177,7 @@ $HOME/.local/state/code-terminal/       same shell/ and history/ on any other Sy
 | shell history | `tests/shell-history.test.mjs` | in the backend suite | real bash and zsh over pipes, temp HOME with hostile dotfiles |
 | command completion | `tests/shell-commands.test.mjs`, `tests/shell-hooks.test.mjs` | in the backend suite | real bash and zsh on a pty (`tests/fixtures/ptyBridge.py`, needs `python3`) in the real `Session`; the second compares the screen with the same shell without the integration, under the user's own hooks and options |
 | frontend | `frontend/src/**/*.test.ts(x)` | `npm run test:web` | vitest + happy-dom; xterm is mocked in `TerminalPane.test.tsx`; `palette.test.ts` pins cc's tokens |
-| config, boot, migration | `tests/config.test.mjs`, `tests/migrate-legacy-data-dir.test.mjs`, `tests/boot.test.mjs` | in the backend suite | `loadConfig` rules, the boot-time store move, and `node server.js` exit/listen behaviour in fixture dirs |
+| config, boot, migration | `tests/config.test.mjs`, `tests/migrate-legacy-data-dir.test.mjs`, `tests/migrate-layout-shell-ids.test.mjs`, `tests/boot.test.mjs` | in the backend suite | `loadConfig` rules, the boot-time store move and layout rewrite, and `node server.js` exit/listen behaviour in fixture dirs |
 | real cc | `tests/integration/*.test.mjs` | `RUN_REAL_CC=1 npm run test:server` | skipped otherwise; each file boots its own scratch cc |
 | visual | `harness/playwright/scenarios/*.mjs` (`split`, `reload`, `history`, `untrusted-output`, `tabs`, `menu`, `mobile`, `replies`, `agents`, `agents-mobile`) | `node harness/playwright/run.mjs [scenario…]` | needs `CC_PROJECTS_ROOT`; a scenario may export `contextOptions`, merged into `newContext` (`mobile` and `agents-mobile` use a 360×740 touch viewport); fails on any CSP violation, page error or dialog; screenshots in `harness/playwright/out/` |
 

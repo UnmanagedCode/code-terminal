@@ -88,7 +88,7 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-const pane = { kind: 'pane' as const, id: 'p1', sessionId: '0b7c1f5e-3c1a-4c1e-9d2a-1f2e3d4c5b6a' };
+const pane = { kind: 'pane' as const, id: 'p1', sessionId: '0b7c1f5e' };
 
 const row = (o: Partial<SessionInfo> = {}): SessionInfo => ({
   id: pane.sessionId, ordinal: 1, project: 'alpha', worktree: 'feature', state: { kind: 'running' }, title: '',

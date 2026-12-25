@@ -270,7 +270,7 @@ export async function run({ page, context, scratch, shot, issues }) {
   assert.equal(await activeTab(cc).innerText(), featLabel);
   assert.equal(await cc.locator('body').evaluate(() => window.__linkMark), 1, 'the frame was reloaded');
   await shot('agents-13-link-in-cc.png');
-  await page.evaluate((h) => { location.hash = h; }, link('project=agents-demo', '00000000-0000-4000-8000-000000000000'));
+  await page.evaluate((h) => { location.hash = h; }, link('project=agents-demo', '00000000'));
   await cc.getByRole('alert').getByText("That link's shell is gone").waitFor();
   assert.equal(await activeTab(cc).innerText(), featLabel);
   assert.deepEqual(await tabNames(cc), ['agents-demo', featLabel]);

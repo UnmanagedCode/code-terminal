@@ -8,10 +8,10 @@ vi.mock('../terminal/TerminalPane', () => ({
 }));
 const { App } = await import('../App');
 
-const A = '0b7c1f5e-3c1a-4c1e-9d2a-1f2e3d4c5b6a';
-const F = '1c8d2a6f-4d2b-4d2f-8e3b-2a3f4e5d6c7b';
-const F2 = '2d9e3b70-5e3c-4e30-9f4c-3b40f5e6d7c8';
-const GONE = '3eaf4c81-6f4d-4f41-8a5d-4c51a6f7e8d9';
+const A = '0b7c1f5e';
+const F = '1c8d2a6f';
+const F2 = '2d9e3b70';
+const GONE = '3eaf4c81';
 const row = (id: string, worktree: string | null, kind = 'running') =>
   ({ id, ordinal: 1, project: 'alpha', worktree, state: { kind }, title: '', access: 'type', openedBy: 'agent', name: `n-${id.slice(0, 4)}` });
 const project = { name: 'alpha', path: '/p', system: 'local', remoteId: null, workspace: null, terminal: { state: 'available' }, worktrees: ['feat', 'other'].map((name) => ({ name, path: `/w/${name}`, branch: null })) };

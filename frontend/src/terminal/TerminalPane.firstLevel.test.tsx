@@ -18,7 +18,7 @@ const { TerminalPane } = await import('./TerminalPane');
 // The pane with the page's own listing state, before it has asked for any listing.
 function Page() {
   const { sessions, listedAt } = useSessions(false);
-  return <TerminalPane checkout={{ project: 'alpha', worktree: null }} pane={{ kind: 'pane', id: 'p1', sessionId: '0b7c1f5e-3c1a-4c1e-9d2a-1f2e3d4c5b6a' }} focused={false} onFocus={() => {}} onSplit={() => {}} onClose={() => {}}
+  return <TerminalPane checkout={{ project: 'alpha', worktree: null }} pane={{ kind: 'pane', id: 'p1', sessionId: '0b7c1f5e' }} focused={false} onFocus={() => {}} onSplit={() => {}} onClose={() => {}}
     onSessionReplaced={() => {}} listed={sessions[0] ?? null} listedAt={listedAt} onSetAccess={async () => true} onProblem={() => {}} />;
 }
 
