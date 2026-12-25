@@ -11,7 +11,6 @@ import { checkoutLabel, type Checkout } from '../checkout';
 import { GivenName } from '../GivenName';
 import type { Pane, SplitDir } from '../layout/tree';
 import { moment } from '../moment';
-import { plainText } from '../untrusted';
 import { AccessSwitch, accessLabel } from './AccessSwitch';
 import { ExtraKeys } from './ExtraKeysBar';
 import { keySequence, Modifiers, type ExtraKeyId } from './extraKeys';
@@ -126,9 +125,8 @@ export function TerminalPane({ checkout, pane, listed, listedAt, focused, onFocu
       setSize({ cols: t.cols, rows: t.rows });
       return { cols: t.cols, rows: t.rows };
     };
-    const isReply = silenceQueryReplies(t);
+    silenceQueryReplies(t);
     t.onData((d) => {
-      if (isReply(d)) return;
       // A pending bare-Backspace DEL goes out first, so it lands before these bytes.
       touchInput.current?.flush();
       if (touchInput.current?.sendingBare) {
@@ -268,7 +266,7 @@ export function TerminalPane({ checkout, pane, listed, listedAt, focused, onFocu
   return (
     <section
       className={`pane${focused ? ' pane-focused' : ''}`}
-      aria-label={plainText(agentName === null ? `Shell: ${shownTitle}` : `Agent shell: ${agentName}`)}
+      aria-label={agentName === null ? `Shell: ${shownTitle}` : `Agent shell: ${agentName}`}
       data-pane-id={pane.id}
       data-session-id={pane.sessionId ?? ''}
       data-state={state.kind}

@@ -5,7 +5,6 @@ import type { ReactNode } from 'react';
 import { AgentMark } from '../agents/AgentMark';
 import { CloseIcon, PauseIcon, SplitColIcon, SplitRowIcon } from '../icons';
 import type { SplitDir } from '../layout/tree';
-import { plainText } from '../untrusted';
 import { HELD_TEXT } from './AccessSwitch';
 
 type Props = {
@@ -26,8 +25,8 @@ export function PaneHeader({ agentName, title, held, access, onSplit, onClose }:
       <div className={`pane-bar${agentName !== null ? ' pane-bar-agent' : ''}${held ? ' pane-bar-held' : ''}`}>
         {agentName !== null && <AgentMark />}
         <span className="pane-names">
-          {agentName !== null && <bdi className="pane-name" title={plainText(agentName)}>{agentName}</bdi>}
-          <bdi className="pane-title" title={plainText(title)}>{title}</bdi>
+          {agentName !== null && <bdi className="pane-name" title={agentName}>{agentName}</bdi>}
+          <bdi className="pane-title" title={title}>{title}</bdi>
         </span>
         {held && (
           <span className="pane-hint">

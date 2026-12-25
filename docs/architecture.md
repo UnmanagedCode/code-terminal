@@ -28,7 +28,7 @@ cc is only the byte pipe: the backend owns sessions, scrollback and reattach. A 
 | `shellLaunch.js` + `shell/` | integration install per System; `buildSpec` |
 | `session.js` | one terminal: upstream socket, headless mirror, output log, access level, one client, agent input, state, change events, backpressure |
 | `wholeOutput.js` | cuts the output into whole characters and whole escape sequences before it reaches the mirror and the page |
-| `outputLog.js` | the output as plain text with absolute positions, bounded; reports OSC strings with their position, and where and how often the cursor was put at a place on the screen |
+| `outputLog.js` | the output as plain text with absolute positions, bounded; reports OSC strings with their position |
 | `userLine.js` | whether the user has an unfinished line; whether input held a key press and a submitted line |
 | `commandTracker.js` | which finished commands belong to an agent's input, from the shell's marks and what was typed; no I/O, injected clock |
 | `terminalColors.js` | answers colour queries for the mirror |
@@ -46,7 +46,7 @@ cc is only the byte pipe: the backend owns sessions, scrollback and reattach. A 
 | `keys.js` | key names → bytes |
 | `wsGateway.js` | the `io` upgrade: guard → lookup → attach |
 
-`shared/layout.js` holds the layout validator and limits, and `shared/terminal.js` the terminal limits (`SCROLLBACK_LINES`, `TITLE_MAX_CHARS`), access levels and fallback colours, and `shared/terminalInput.js` what input bytes mean (Ctrl and cursor keys, query replies, pointer and focus reports); the frontend imports the same files.
+`shared/layout.js` holds the layout validator and limits, and `shared/terminal.js` the terminal limits (`SCROLLBACK_LINES`, `TITLE_MAX_CHARS`), access levels and fallback colours, and `shared/terminalInput.js` what input bytes mean (Ctrl and cursor keys, pointer and focus reports); the frontend imports the same files.
 
 ## Session lifecycle
 
@@ -72,9 +72,7 @@ Programs ask the terminal things (device attributes, cursor position, modes, col
 
 - **Mirror:** its `onData` replies go upstream while the shell runs. It is created with `cursorBlink: true`, like the page's terminal, so mode reports match.
 - **Colours:** the mirror has no theme. `TerminalColors` handles OSC 4/10/11/12 and their resets, and replies in xterm's format from what programs set, the page's last reported colours (`FALLBACK_COLORS` before any) and xterm's default palette.
-- **The page stays silent** (`frontend/src/terminal/queryReplies.ts`) and says so with `replies=backend`. Pure queries are swallowed by parser handlers. A colour sequence can also set a colour, so xterm handles it and only its reply is dropped, only while it is being handled: a paste of the same bytes goes out.
-- **A page without `replies=backend`** answers for itself, and the mirror is silent for the output that page gets. Each output chunk is tagged with who answers when it arrives, because the mirror parses later. The backend takes over for output held for a page that left before its snapshot. A query always falls whole into one chunk's time, so a page that comes or goes in the middle of one changes nothing.
-- Not told apart: a cursor-position reply from such a page can equal Shift+F3 (`CSI 1;2R`), and then counts as a key in the [user-line rule](agent-shells.md#the-user-line-rule).
+- **The page stays silent** (`frontend/src/terminal/queryReplies.ts`): parser handlers swallow every sequence that asks, so nothing the page sends is filtered. A colour sequence asks when it has a `?` value; one that both sets and asks does not set the colour in the page.
 
 ## Worktree sweep
 
@@ -137,7 +135,6 @@ $HOME/.local/state/code-terminal/       same shell/ and history/ on any other Sy
 | `agents/AgentMark.tsx` | the violet chip (`--agent` in `index.css`) |
 | `GivenName.tsx` | a shell's name or title inside one of the page's sentences, set apart as one unit |
 | `moment.ts` | the page-wide counter that tells which of two things came first |
-| `untrusted.ts` | `plainText`: agents' and programs' text for attributes and accessible names |
 | `tabs/useTabShortcuts.ts` | Ctrl/⌘+digit on `window` in the capture phase, swallowing the key: xterm turns Ctrl+2…8 into control bytes and stops the event, so a bubbling listener never sees it inside a terminal |
 | `picker/CheckoutPicker.tsx` | grouping, filter, availability, live counts |
 | `dialog/Modal.tsx`, `ConfirmDialog.tsx` | native `<dialog>` wrapper; the destructive confirm |
@@ -147,7 +144,7 @@ $HOME/.local/state/code-terminal/       same shell/ and history/ on any other Sy
 | `api.ts` | REST calls; relative URLs; JSON content type on every mutation; layout saves and kills use `keepalive` so they outlive an unload |
 | `layout/tree.ts` | pure tree operations (`split`, `close`, `focusAfterClose`, `setRatio`, `updatePane`); validator from `shared/layout.js` |
 | `layout/SplitView.tsx` | recursive render; divider drag via CSSOM `flex-basis` |
-| `terminal/TerminalPane.tsx` | xterm lifecycle (fit + web-links addons), states, Restart, link tooltip; `onData` drops replies to queries, then runs through the pane's `Modifiers.apply` before `sendInput`; bar keys enter through `term.input` |
+| `terminal/TerminalPane.tsx` | xterm lifecycle (fit + web-links addons), states, Restart, link tooltip; `onData` runs through the pane's `Modifiers.apply` before `sendInput`; bar keys enter through `term.input` |
 | `terminal/PaneHeader.tsx` | the header; every variant is in the DOM and container queries in `index.css` choose by the header's own width |
 | `terminal/AccessSwitch.tsx` | the access switch, its menu, and where focus goes after it |
 | `terminal/useHeldLine.ts` | true once the user's line has kept agents out for `HELD_HINT_DELAY_MS` |

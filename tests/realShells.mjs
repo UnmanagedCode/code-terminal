@@ -104,7 +104,7 @@ export async function openShell(name, { home = makeHome(name, promptRc(name)), s
     session.commands = new CommandTracker({ reportsCommands: true, now: () => start + skipped, lastBreak: () => session.output.lastBreak });
   }
   const page = new StubSocket();
-  session.attach(page, { repliesByBackend: true });
+  session.attach(page, {});
   const s = {
     session, page, home, raw: '',
     skip: (ms) => { skipped += ms; },

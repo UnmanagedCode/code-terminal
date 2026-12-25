@@ -42,13 +42,19 @@ async function openPane() {
 
 test('the pane sends no reply to any query a program prints, and still sends what the user enters', async () => {
   const { term, print } = await openPane();
-  const seen: string[] = [];
-  term.onData((d) => seen.push(d));
   await print('\x1b]10;?\x07\x1b]11;?\x1b\\\x1b]12;?\x07\x1b]4;1;?\x07');
-  expect(seen).toHaveLength(4); // xterm did answer the colour queries: it is the pane that drops them.
   await print('\x1b[c\x1b[>c\x1b[5n\x1b[6n\x1b[?6n\x1b[4$p\x1b[?12$p\x1bP$qm\x1b\\');
   expect(sendInput).not.toHaveBeenCalled();
-  term.input('ls\r');
-  term.paste('\x1b]11;rgb:0000/0000/0000\x1b\\');
-  expect(sendInput.mock.calls.map(([d]) => d)).toEqual(['ls\r', '\x1b]11;rgb:0000/0000/0000\x1b\\']);
+  // Shift+F3 and the paste have the bytes of a cursor-position and a colour reply.
+  const entered = ['ls\r', '\x1b[1;2R', '\x1b]11;rgb:0000/0000/0000\x1b\\'];
+  term.input(entered[0]);
+  term.input(entered[1]);
+  term.paste(entered[2]);
+  expect(sendInput.mock.calls.map(([d]) => d)).toEqual(entered);
+});
+
+test('a focus report caused by the same output as a colour query is sent', async () => {
+  const { print } = await openPane();
+  await print('\x1b]11;?\x07\x1b[?1004h');
+  expect(sendInput.mock.calls.map(([d]) => d)).toEqual([expect.stringMatching(/^\x1b\[[IO]$/)]);
 });

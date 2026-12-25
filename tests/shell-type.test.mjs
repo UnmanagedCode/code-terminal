@@ -21,7 +21,7 @@ function setup({ reportsCommands = true } = {}) {
   const onChange = session.onChange.bind(session);
   session.onChange = (fn) => { const off = onChange(fn); listeners++; return () => { listeners--; off(); }; };
   const page = new StubSocket();
-  session.attach(page, { repliesByBackend: true });
+  session.attach(page, {});
   const shells = new Map([[session.id, session]]);
   const tools = createTools({ manager: { get: (id) => shells.get(id) }, callers: async () => ({ conductor: true, planMode: false }), clock });
   const s = {
@@ -115,10 +115,9 @@ async function settlesAfter(args, print) {
     await s.pass(100);
   }
 }
-test('silence settles sooner when no command runs, or one that has drawn a screen', async () => {
+test('silence settles sooner when no command runs, or a full-screen one', async () => {
   assert.deepEqual(await settlesAfter({ text: 'ls' }, 'ls'), [QUIET_SETTLED_MS, 'quiet', false], 'no Enter');
   assert.deepEqual(await settlesAfter({ text: 'x\n' }, `${MARK('C')}out`), [QUIET_RUNNING_MS, 'quiet', true], 'a running command');
-  assert.deepEqual(await settlesAfter({ text: 'x\n' }, `${MARK('C')}\x1b[H\x1b[Jtop`), [QUIET_SETTLED_MS, 'quiet', true], 'one that moved the cursor to draw');
   assert.deepEqual(await settlesAfter({ text: 'x\n' }, `${MARK('C')}\x1b[?1049hvim`), [QUIET_SETTLED_MS, 'quiet', false], 'a full-screen one');
   assert.deepEqual(await settlesAfter({ text: 'x\n', quietMs: 300 }, `${MARK('C')}out`), [300, 'quiet', true], 'quietMs replaces both');
   assert.deepEqual(await settlesAfter({ text: 'x\n' }, `${MARK('C')}out\r\n${PROMPT(4)}`), [0, 'command', false], 'a finished command ends it at once');
@@ -194,7 +193,7 @@ test('whatever comes between the steps stops the rest at once, and the result sa
 test('what the terminal sends by itself is not a key press and stops nothing', async () => {
   const s = await ready();
   const w = await s.type({ steps: [step('one'), step('two')] });
-  for (const report of ['\x1b[I', '\x1b[<0;10;5M', '\x1b[24;80R']) s.user(report);
+  for (const report of ['\x1b[I', '\x1b[<0;10;5M']) s.user(report);
   await s.pass(STEP_QUIET_MS);
   await s.pass(QUIET_SETTLED_MS);
   assert.deepEqual(typedOf(w.result), [2, 0, 'quiet']);
@@ -366,7 +365,6 @@ test('two sequences at once never mix silently: the first to be overtaken stops 
 test('an invalid step types nothing at all, and the refusal names its place but not its text', async () => {
   for (const [place, steps] of [
     ['steps[2].keys[0]', [step('one'), step('two'), { keys: ['SECRET'] }]],
-    ['steps[1].text', [step('one'), step('SECRET\x03')]],
     ['steps[1].text', [step('one'), { text: 7 }]],
     ['steps[1].text', [step('one'), step('SECRET'.repeat(6000))]],
     ['steps[1].text', [step('one'), {}]],
@@ -588,36 +586,6 @@ test('nothing is running in a shell that has ended', async () => {
     assert.deepEqual([w.result.reason, w.result.running], ['exit', false]);
     assert.doesNotMatch(VIEWS.type_shell(w.result), /running/i);
   }
-});
-
-// Invariant: only what comes after an input is its doing, also when nothing was printed in between.
-test('a cursor move just before the call makes neither a screen nor a sooner end', async () => {
-  const s = await ready();
-  s.print('clear\r\n\x1b[H\x1b[2J');
-  await s.pass(10_000);
-  const wait = async (args) => {
-    const call = s.call('wait_shell', { quietMs: 100, ...args });
-    await s.turns();
-    await s.pass(100);
-    return call;
-  };
-  assert.equal((await wait({})).view, 'output', 'nor for a wait without since');
-  const w = await s.type({ text: 'x\n' });
-  s.print(MARK('C'));
-  await s.pass(QUIET_RUNNING_MS - 1);
-  assert.equal(w.settled, false);
-  await s.pass(1);
-  assert.deepEqual([w.result.reason, w.result.view, w.result.running], ['quiet', 'output', true]);
-  s.print(PROMPT(0));
-  assert.equal((await waitFor(s, w.result.since)).view, 'output');
-  // The same position, but the move comes after the input.
-  s.print('\r\n\x1b[H');
-  await s.pass(10_000);
-  const drawn = await s.type({ text: 'y' });
-  s.print('\x1b[H');
-  await s.pass(QUIET_SETTLED_MS);
-  assert.equal(drawn.result.view, 'screen');
-  assert.equal((await wait({ since: drawn.result.since })).view, 'screen');
 });
 
 test('the result holds the output from the first step on, and the commands of all steps', async () => {

@@ -46,7 +46,7 @@ Declared in `conductor.plugin.json` (descriptions, input and output schemas), im
 | `close_shell` | `shell` | `type`, and opened by an agent | no |
 
 - An argument a tool does not know is refused. An empty `keys` or `text` array counts as omitted. Ranges: the constants at the top of `lib/tools.js`.
-- **`text`** may hold no control character except newline (presses Enter) and tab. **`keys`** are names (`lib/keys.js`): `Enter`, `Tab`, `Escape`, arrows, `F1`–`F12`, `Ctrl+<letter>`, `Alt+<character>`, …; an unknown name is refused with the list. Arrows, Home and End follow the program's application-cursor mode.
+- **`text`** is typed as it is; a newline, also as CRLF, presses Enter. **`keys`** are names (`lib/keys.js`): `Enter`, `Tab`, `Escape`, arrows, `F1`–`F12`, `Ctrl+<letter>`, `Alt+<character>`, …; an unknown name is refused with the list. Arrows, Home and End follow the program's application-cursor mode.
 - **Results** are JSON and complete; cc gives `run_code` programs the JSON and a session's own calls a shortened [text view](#what-a-result-shows).
 - For a private shell, every field of a `list_shells` entry after `link` is `null`.
 - **`link`** opens the shell's checkout in cc and shows the shell ([rules](protocol.md#shell-link)): `http://cc.internal/#plugin/code-terminal/?project=<p>[&worktree=<w>]&shell=<id>`.
@@ -70,7 +70,7 @@ After the last step the call ends with the first of these:
 |---|---|
 | `command` | the last step pressed Enter at the shell's prompt, and its input has [finished](#command-completion) |
 | `exit` | the shell is not running |
-| `quiet` | nothing was printed for the step's `quietMs`. Omitted: `QUIET_RUNNING_MS` while the last step's command runs and has drawn no screen, else `QUIET_SETTLED_MS` |
+| `quiet` | nothing was printed for the step's `quietMs`. Omitted: `QUIET_RUNNING_MS` while the last step's command runs and is not full-screen, else `QUIET_SETTLED_MS`. A program that redraws more often than that never falls silent |
 | `timeout` | `timeoutMs` passed since the call began |
 
 **Before each later step**, checked in this order, the sequence stops for good when:
@@ -108,7 +108,7 @@ After the last step the call ends with the first of these:
 | `cursor` | `{row, col}`, from 1; row 1 is the top of the screen. It can stand to the right of its line's end | `null` |
 | `rows`, `scrollback` | the screen's height; how many lines of `text` are above the screen | `null` |
 
-- **`type_shell` and `wait_shell`** give the screen when a full-screen program shows, or when the cursor was put at a row and column (CSI `H` or `f`) since the first step was sent, or since `since`. A move at the very position of an input counts only when it came after the input. That covers `top`, which never goes full-screen, and a vim that has just quit. Otherwise they give the output.
+- **`type_shell` and `wait_shell`** give the screen while a full-screen program shows, that is, while the terminal is on its alternate screen. Otherwise they give the output, also right after such a program has quit. `top` never goes full-screen: its output is fragments, and `read_shell` gives its screen.
 - **`read_shell`** gives the output with `since`, else the screen.
 
 **Text view** (`lib/toolViews.js`):
@@ -227,7 +227,7 @@ A shell's output is also kept as plain text (`lib/outputLog.js`), addressed by *
 | Backspace, Ctrl+U | one shorter, or empty; no change when the length is unknown |
 | Ctrl+D, Z, `\`, L, S, Q, G | no change |
 | a paste (its newlines do not submit), arrows and other escape sequences, Tab, non-ASCII, any other control key, the whole key after Ctrl+V (also one that starts with Escape, such as Alt+Enter) | open, length unknown: only Enter or Ctrl+C closes it |
-| focus and mouse reports, query replies | not typing |
+| focus and mouse reports | not typing |
 
 - **No time limit:** a half line stays open when the browser closes or detaches.
 - **A returning prompt does not close it:** text typed while a command ran is not yet visible to the shell when it prints its prompt, and then appears on the new line. An agent's text would land in it.

@@ -96,10 +96,9 @@ describe('connectSession', () => {
     expect(FakeSocket.all).toHaveLength(1);
   });
 
-  test('every connect promises silence on queries and reports the current colours first', async () => {
+  test('every connect reports the current colours first', async () => {
     connect();
     const first = FakeSocket.all[0];
-    expect(first.url.searchParams.get('replies')).toBe('backend');
     expect(first.sent).toEqual([JSON.stringify({ type: 'colors', ...colors })]);
     colors = { foreground: '#111111', background: '#121212', cursor: '#131313' };
     first.drop(1006);
@@ -107,7 +106,6 @@ describe('connectSession', () => {
     const again = FakeSocket.all.at(-1)!;
     expect(again).not.toBe(first);
     again.open();
-    expect(again.url.searchParams.get('replies')).toBe('backend');
     expect(again.sent).toEqual([JSON.stringify({ type: 'colors', ...colors })]);
   });
 

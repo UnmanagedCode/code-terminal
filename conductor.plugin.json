@@ -167,14 +167,14 @@
       },
       {
         "name": "type_shell",
-        "description": "Type into a shell, wait until it settles, and get what it shows: a finished command's exit code and output, the screen of a program that draws one, else what was printed. Silence counts as settled, so a command may still be running. Leave passwords to the user: ask them to type those in the shell.",
+        "description": "Type into a shell, wait until it settles, and get what it shows: a finished command's exit code and output, the screen of a full-screen program, else what was printed. A program that redraws without going full-screen, such as top, prints fragments: call read_shell for its screen. Silence counts as settled, so a command may still be running. Leave passwords to the user: ask them to type those in the shell.",
         "inputSchema": {
           "type": "object",
           "properties": {
             "shell": { "type": "string", "description": "A shell id from list_shells or open_shell." },
             "text": { "type": "string", "description": "At most 32768 characters; a newline presses Enter." },
             "keys": { "type": "array", "items": { "type": "string" }, "description": "Pressed after text: Enter Tab Escape Backspace Delete Space Up Down Left Right Home End PageUp PageDown F1-F12, Ctrl+<letter or @[\\]^_>, Alt+<character>." },
-            "quietMs": { "type": "integer", "description": "Silence that counts as settled, 100-60000. Omitted: 500, or 2000 while a command runs that has drawn no screen." },
+            "quietMs": { "type": "integer", "description": "Silence that counts as settled, 100-60000. Omitted: 500, or 2000 while a command runs that is not full-screen. For a program that redraws on a timer, give less than its interval." },
             "steps": {
               "type": "array",
               "items": { "type": "object", "description": "{text, keys, quietMs}, each as above" },
@@ -245,7 +245,7 @@
       },
       {
         "name": "wait_shell",
-        "description": "Wait until a command you typed has finished (`command`), or a shell prints one of `text`, prints nothing for `quietMs`, or exits. type_shell already waits for the shell to settle: use this for what takes longer. Pass the `since` type_shell returned, so what happened before this call counts. The echo of what you typed is output too: wait for text your command line does not contain. For a program that draws a screen use `quietMs`.",
+        "description": "Wait until a command you typed has finished (`command`), or a shell prints one of `text`, prints nothing for `quietMs`, or exits. type_shell already waits for the shell to settle: use this for what takes longer. Pass the `since` type_shell returned, so what happened before this call counts. The echo of what you typed is output too: wait for text your command line does not contain. For a full-screen program use `quietMs`.",
         "inputSchema": {
           "type": "object",
           "properties": {

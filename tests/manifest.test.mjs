@@ -133,9 +133,9 @@ test('every kind of result of every tool passes its outputSchema, and has a text
     const typed = (await h.use('main', 'type_shell', { shell, text: 'x\n', quietMs: 100 })).since;
     assert.equal((await check('unsupported', 'wait_shell', { shell, since: typed, command: true })).untracked, 'unsupported');
     await check('steps', 'type_shell', { shell, steps: [{ text: 'x' }, { keys: ['Enter'], quietMs: 100 }] });
-    h.fake.terminals[0].ws.send(Buffer.from('\x1b[2J\x1b[Htop'));
+    h.fake.terminals[0].ws.send(Buffer.from('\x1b[?1049htop'));
     for (const [name, args] of [['type_shell', { shell, text: 'x', quietMs: 100 }], ['wait_shell', { shell, quietMs: 100, since: 0 }], ['read_shell', { shell, lines: 5 }]]) {
-      assert.equal((await check(`${name}, a screen`, name, args)).view, name === 'type_shell' ? 'output' : 'screen');
+      assert.equal((await check(`${name}, a screen`, name, args)).view, 'screen');
     }
     await check('ended shells', 'list_shells', {});
     await check('close', 'close_shell', { shell }, false);

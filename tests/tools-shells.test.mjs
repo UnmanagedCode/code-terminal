@@ -9,7 +9,7 @@ const withTools = (fn, opts) => async () => {
   try { await fn(h); } finally { await h.close(); }
 };
 const page = async (h, s) => {
-  const c = await attach(h.plugin.port, s.shell, { query: '&replies=backend' });
+  const c = await attach(h.plugin.port, s.shell);
   await until(() => c.text.some((m) => m.type === 'hello'), 2000, 'hello');
   return c;
 };
@@ -20,7 +20,7 @@ const userTypes = async (h, s, c, text) => {
   await until(() => h.typed(s.term).length >= before + text.length, 2000, 'the typed bytes');
 };
 
-test('type_shell sends text, then keys, with newline as Enter and arrows in the program\'s mode', withTools(async (h) => {
+test('type_shell sends text, then keys, with newline or CRLF as one Enter, and arrows in the program\'s mode', withTools(async (h) => {
   const s = await h.openAs('main');
   const r = await h.use('main', 'type_shell', { shell: s.shell, text: 'a\nb\té', keys: ['Up', 'Ctrl+c'], quietMs: 100 });
   assert.equal(r.since, 0);
@@ -28,13 +28,15 @@ test('type_shell sends text, then keys, with newline as Enter and arrows in the 
   await h.print(s, 'x\x1b[?1h');
   assert.equal((await h.use('main', 'type_shell', { shell: s.shell, keys: ['Up'], quietMs: 100 })).since, 1);
   await until(() => h.typed(s.term).endsWith('\x03\x1bOA'), 2000, 'the application-mode arrow');
+  await h.use('main', 'type_shell', { shell: s.shell, text: 'c\r\nd\x03', quietMs: 100 });
+  await until(() => h.typed(s.term).endsWith('\x1bOAc\rd\x03'), 2000, 'the CRLF and the control character');
 }));
 
 test('bad arguments are refused with the rule, and what was typed is not repeated', withTools(async (h) => {
   const s = await h.openAs('main');
   const at = { shell: s.shell };
   for (const [tool, args] of [
-    ['type_shell', at], ['type_shell', { ...at, keys: [] }], ['type_shell', { ...at, text: '', keys: [] }], ['type_shell', { ...at, text: 'hunter2\x03' }], ['type_shell', { ...at, text: 'hunter2\r' }], ['type_shell', { ...at, text: 'hunter2\x85' }],
+    ['type_shell', at], ['type_shell', { ...at, keys: [] }], ['type_shell', { ...at, text: '', keys: [] }],
     ['type_shell', { ...at, keys: ['hunter2'] }], ['type_shell', { ...at, text: 'hunter2'.repeat(5000) }], ['type_shell', { ...at, text: 7 }], ['type_shell', { text: 'hunter2' }],
     ['type_shell', { ...at, txet: 'hunter2' }],
     ['read_shell', { ...at, lines: 5001 }], ['read_shell', { ...at, lines: -1 }], ['read_shell', { ...at, lines: 1, since: 0 }], ['read_shell', { ...at, since: 1 }], ['read_shell', { ...at, since: -1 }],
@@ -74,8 +76,8 @@ test('read_shell shows the screen and the scrollback asked for, or everything af
   assert.deepEqual([since.view, since.text, since.cursor, since.missed], ['output', 'app', null, false]);
 }));
 
-// Invariant: a screen comes when a program draws one: full-screen, or by moving the cursor since the output of interest starts.
-test('typing and waiting give the screen of a program that draws one, and the output of any other', withTools(async (h) => {
+// Invariant: a screen comes while a full-screen program shows; what any other program draws comes as output, and read_shell gives its screen.
+test('typing and waiting give the screen of a full-screen program, and the output of any other', withTools(async (h) => {
   const s = await h.openAs('main');
   const both = async (text) => {
     await h.use('main', 'type_shell', { shell: s.shell, text: 'x', quietMs: 100 });
@@ -96,11 +98,14 @@ test('typing and waiting give the screen of a program that draws one, and the ou
   const plain = await both('a\rb\x1b[Kc\r\n');
   assert.deepEqual([plain.view, plain.text], ['output', 'a\nbc\n']);
   assert.equal(plain.from + plain.text.length, plain.position);
-  assert.deepEqual([(await both('\x1b[H\x1b[Jtop')).text.split('\n')[0], (await both('later')).view], ['top', 'output'], 'an earlier jump does not count');
+  const drawn = await both('\x1b[H\x1b[Jtop');
+  assert.deepEqual([drawn.view, drawn.text.trim()], ['output', 'top']);
+  assert.equal((await h.use('main', 'read_shell', { shell: s.shell })).text.split('\n')[0], 'top');
   const full = await both('\x1b[?1049hvim');
   assert.deepEqual([full.view, full.fullScreen], ['screen', true]);
   assert.equal((await h.use('main', 'wait_shell', { shell: s.shell, quietMs: 100 })).view, 'screen', 'also when nothing new was printed');
-  assert.equal((await both('\x1b[40;1H\x1b[?1049l$ ')).fullScreen, false, 'a program that just quit');
+  const quit = await both('\x1b[40;1H\x1b[?1049l$ ');
+  assert.deepEqual([quit.view, quit.fullScreen], ['output', false], 'a program that just quit');
 }));
 
 test('each line of a screen\'s text is one row, so the cursor\'s is found, and only trailing spaces are dropped', withTools(async (h) => {

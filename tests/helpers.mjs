@@ -136,9 +136,9 @@ export function upgrade(port, p, headers, onSocket = () => {}) {
 }
 
 // Attach a browser-side client to a session, collecting what arrives.
-export async function attach(port, id, { cols = 80, rows = 24, query = '', headers = { host: CC_HOST, origin: CC_ORIGIN } } = {}) {
+export async function attach(port, id, { cols = 80, rows = 24, headers = { host: CC_HOST, origin: CC_ORIGIN } } = {}) {
   const client = { ws: null, status: 101, text: [], bytes: [], closed: null };
-  const r = await upgrade(port, `/api/sessions/${id}/io?cols=${cols}&rows=${rows}${query}`, headers, (ws) => {
+  const r = await upgrade(port, `/api/sessions/${id}/io?cols=${cols}&rows=${rows}`, headers, (ws) => {
     client.ws = ws;
     ws.on('message', (data, isBinary) => {
       if (isBinary) client.bytes.push(Buffer.from(data));
