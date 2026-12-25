@@ -107,6 +107,19 @@ for (const name of Object.keys(SHELLS)) {
       });
     }
 
+    // Invariant: the mark tells whether a typed line waits. The command ends only once the terminal has echoed that line.
+    it('the prompt mark tells whether input is waiting', '', async (s) => {
+      const from = s.raw.length;
+      const at = s.agent('echo on; until [ -e go ]; do sleep .01; done\r');
+      await s.shows('\non\n', at);
+      const second = s.agent('echo two\r');
+      await s.shows('echo two\n', second);
+      fs.writeFileSync(path.join(s.home, 'go'), '');
+      const marks = () => marksIn(s.raw.slice(from)).filter((m) => m !== 'E');
+      await until(() => marks().length >= 4, 10_000, 'the second prompt');
+      assert.deepEqual(marks(), ['C', 'P;0;1', 'C', 'P;0;0']);
+    });
+
     // Invariant: a nested shell leaves the marks to the outer one, prints no errors, and the outer goes on.
     const nested = name === 'bash'
       ? { 'an exported PROMPT_COMMAND': 'export PROMPT_COMMAND', 'set -a, which exports the start mark too': 'set -a', plain: '' }

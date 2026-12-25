@@ -1,8 +1,11 @@
+import { getEventListeners } from 'node:events';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { FIRST_PROMPT_MS, NOT_STARTED_MS, SPLIT_GRACE_MS } from '../lib/commandTracker.js';
 import { LOG_MAX_CHARS } from '../lib/outputLog.js';
 import { Session } from '../lib/session.js';
+import { createSessionManager } from '../lib/sessionManager.js';
+import { buildSpec } from '../lib/shellLaunch.js';
 import { waitForShell } from '../lib/shellWait.js';
 import { createTools } from '../lib/tools.js';
 import { StubSocket, callTool, quietLog, toolHarness, until } from './helpers.mjs';
@@ -201,6 +204,38 @@ test('missed tells that part of a command\'s output was discarded, also the part
   assert.equal((await whole.w.done).missed, false);
 });
 
+test('missed tells that output after since was discarded, also when the command\'s own output is whole', async () => {
+  const s = typedInto('x\r');
+  s.print(`${'b'.repeat(LOG_MAX_CHARS)}${MARK('C')}out${PROMPT()}`);
+  const r = await s.w.done;
+  assert.deepEqual([r.reason, r.commands, r.missed], ['command', [{ exitCode: 0, output: 'out' }], true]);
+});
+
+test('a wait that ends by itself leaves no listener on the abort signal', async () => {
+  const { signal } = new AbortController();
+  const s = typedInto('x\r', { signal });
+  assert.equal(getEventListeners(signal, 'abort').length, 1);
+  s.print(`${MARK('C')}${PROMPT()}`);
+  assert.equal((await s.w.done).reason, 'command');
+  assert.equal(getEventListeners(signal, 'abort').length, 0);
+});
+
+// Invariant: what the terminal sends by itself is not the user typing, so it takes nothing from the agent.
+test('focus, mouse reports and query replies leave an agent\'s input tracked', async () => {
+  for (const report of ['\x1b[I', '\x1b[<0;10;5M', '\x1b[24;80R']) {
+    const s = typedInto('x\r');
+    const page = new StubSocket();
+    s.session.attach(page, {});
+    page.emit('message', Buffer.from(report), true);
+    s.print(`${MARK('C')}${PROMPT()}`);
+    assert.deepEqual(ended(await s.w.done), ['command', null, [{ exitCode: 0, output: '' }]], JSON.stringify(report));
+    page.emit('message', Buffer.from(report), true);
+    const next = s.session.type(Buffer.from('y\r'));
+    s.print(`${MARK('C')}${PROMPT(3)}`);
+    assert.deepEqual(ended(await s.wait({ typed: s.session.commands.recordAt(next), since: next }).done), ['command', null, [{ exitCode: 3, output: '' }]], `${JSON.stringify(report)} just before typing`);
+  }
+});
+
 test('text wins over command, command over exit, exit over untracked, untracked over quiet', async () => {
   const a = typedInto('exit\r');
   a.print(`${MARK('C')}bye${PROMPT(1)}`);
@@ -356,6 +391,58 @@ test('alreadyOnScreen describes the screen at the call, not output that came jus
   const during = setup();
   const d = await toolWait(during, { text: ['READY'] }, () => during.print('READY')).done;
   assert.deepEqual([d.reason, d.alreadyOnScreen], ['text', false]);
+});
+
+// Invariant: the agent's input itself ends the wait; no output and no timer does.
+test('a running wait_shell ends when an agent\'s new input takes its record away', async () => {
+  const s = setup({ reportsCommands: true });
+  s.print(PROMPT());
+  const since = s.session.type(Buffer.from('a\r'));
+  const w = toolWait(s, { command: true, since, timeoutMs: 60_000 });
+  await turns();
+  assert.equal(w.settled, false);
+  s.session.type(Buffer.from('b\r'));
+  await turns();
+  assert.equal(w.settled, true);
+  assert.deepEqual([ended(await w.done), s.clock.now()], [['untracked', 'other-input', []], 0]);
+});
+
+// A shell of login shell `shell`, opened by the real manager, and the tools on a clock that never moves; `timers` counts what they set.
+async function opened(shell) {
+  const upstream = new StubSocket();
+  const clock = { ...fakeClock(), timers: 0 };
+  const { setTimeout: set } = clock;
+  clock.setTimeout = (...a) => { clock.timers++; return set(...a); };
+  const manager = createSessionManager({
+    cc: { projectLocation: async () => ({ system: 'local', remoteId: null }), openTerminal: async () => upstream },
+    shellLaunch: { specFor: async (o) => buildSpec({ ...o, shell, base: '/b', dir: '/d' }) },
+    probe: { noteRefusal() {}, noteSuccess() {} }, log: quietLog,
+  });
+  const session = await manager.create({ project: 'alpha', worktree: null, cols: 80, rows: 24, openedBy: 'agent', name: 'x' });
+  const tools = createTools({ manager, callers: async () => ({ conductor: true, planMode: false }), clock });
+  const use = (tool, args) => tools.call(tool, { shell: session.id, ...args }, 'main');
+  return { session, clock, use, print: (text) => upstream.emit('message', Buffer.from(text), true) };
+}
+
+test('a bash or zsh the manager opened tracks input typed before its first prompt', async () => {
+  for (const shell of ['/bin/bash', '/usr/bin/zsh']) {
+    const s = await opened(shell);
+    const { position } = await s.use('type_shell', { text: 'early\n' });
+    s.print(`${PROMPT(0, 1)}${MARK('C')}out${PROMPT(6)}`);
+    assert.deepEqual(ended(await s.use('wait_shell', { command: true, since: position })), ['command', null, [{ exitCode: 6, output: 'out' }]], shell);
+    s.session.kill();
+  }
+});
+
+test('another login shell is unsupported without any time passing', async () => {
+  const s = await opened('/usr/bin/fish');
+  const { position } = await s.use('type_shell', { text: 'x\n' });
+  const w = { result: null };
+  void s.use('wait_shell', { command: true, since: position, timeoutMs: 60_000 }).then((r) => { w.result = r; });
+  await turns();
+  assert.ok(w.result, 'the wait goes on while the clock stands still');
+  assert.deepEqual([ended(w.result), s.clock.timers], [['untracked', 'unsupported', []], 0]);
+  s.session.kill();
 });
 
 const withTools = (fn) => async () => {

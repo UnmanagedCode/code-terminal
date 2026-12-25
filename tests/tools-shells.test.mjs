@@ -149,6 +149,18 @@ test('command needs since to be where an input that pressed Enter was typed', wi
   assert.equal((await wait({ since: position })).reason, 'timeout', 'the two inputs share a position; the one with Enter counts');
 }, BASH));
 
+test('a command that is not a boolean is refused by that rule, also with a valid since', withTools(async (h) => {
+  const s = await h.openAs('main');
+  await h.print(s, PROMPT());
+  const { position } = await h.use('main', 'type_shell', { shell: s.shell, text: 'ls\n' });
+  const wait = (command) => h.use('main', 'wait_shell', { shell: s.shell, since: position, command, timeoutMs: 20 });
+  assert.equal((await wait(true)).reason, 'timeout', 'since names an input');
+  for (const command of ['true', 1, 0, '', null, [], {}]) {
+    const r = await wait(command);
+    assert.deepEqual([r.code, r.error], ['INVALID_ARGUMENT', 'command must be true or false'], JSON.stringify(command));
+  }
+}, BASH));
+
 test('command gives each command\'s exit code and output, and text and timeout the ones finished so far', withTools(async (h) => {
   const s = await h.openAs('main');
   await h.print(s, PROMPT());
@@ -165,6 +177,32 @@ test('command gives each command\'s exit code and output, and text and timeout t
   const r = await wait();
   assert.deepEqual([r.reason, r.commands, r.untracked], ['command', [one, { exitCode: 4, output: 'two' }], null]);
 }, BASH));
+
+const WAITED = { shell: 's', state: { kind: 'running' }, match: null, alreadyOnScreen: false, position: 9, missed: false };
+
+test('as text, an untracked wait shows the commands finished so far and the whole output', () => {
+  const text = VIEWS.wait_shell({
+    ...WAITED, reason: 'untracked', untracked: 'user-typed',
+    commands: [{ exitCode: 3, output: 'first-command' }, { exitCode: 0, output: 'second-command' }], output: 'everything-printed',
+  });
+  assert.match(text, /The user typed[\s\S]*Exit code 3\.\n---\nfirst-command\nExit code 0\.\n---\nsecond-command\n---\neverything-printed$/);
+});
+
+// Invariant: the limit holds for all outputs together, a short one is shown whole, and every cut one says so and keeps its end.
+test('as text, several long outputs share one limit', () => {
+  const long = (c) => c.repeat(VIEW_MAX_CHARS) + c.toUpperCase();
+  for (const [reason, untracked, output] of [['command', null, 'unused'], ['untracked', 'user-typed', long('z')]]) {
+    const outputs = ['q', 'j', 'w'].map(long);
+    const text = VIEWS.wait_shell({ ...WAITED, reason, untracked, commands: [...outputs, '#short#'].map((o) => ({ exitCode: 0, output: o })), output });
+    const cut = untracked ? 4 : 3;
+    // Only the long outputs hold runs of one letter.
+    const shown = [...text.matchAll(/(?:([qjwz])\1{50,})[QJWZ]/g)].map((m) => m[0]);
+    assert.equal(shown.length, cut, reason);
+    assert.ok(shown.join('').length + '#short#'.length <= VIEW_MAX_CHARS, `${reason}: ${shown.join('').length} characters`);
+    assert.ok(text.includes('#short#'));
+    assert.equal(text.match(/earlier characters left out/g).length, cut);
+  }
+});
 
 // Invariant: the text view says so whenever `missed` is set, also when only a command's output was cut.
 test('as text, a cut command output is reported as discarded', () => {

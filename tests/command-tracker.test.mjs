@@ -109,6 +109,47 @@ test('lines that were one command, or that a program read, end it after the grac
   assert.deepEqual(s.status(q), [true, null, [[0, 'a\n'], [0, 'b\n']]]);
 });
 
+// Invariant: the grace period also ends when nobody looks until the next mark comes, so a later command is not added.
+test('a mark after the grace period finds the record closed', () => {
+  for (const [what, next] of [['a command', (s) => s.run('users\n', 5)], ['a line that ran nothing', (s) => { s.print('\n'); s.prompt(5); }]]) {
+    const s = setup().ready();
+    const r = s.agent('a\rb\r');
+    s.run('a\n');
+    s.wait(SPLIT_GRACE_MS);
+    next(s);
+    assert.deepEqual(s.status(r), [true, null, [[0, 'a\n']]], what);
+  }
+});
+
+// Invariant: an input with a finished command and lines left blocks later input by that alone: no input
+// waits at the prompt, nobody else typed, and it was sent longer ago than SETTLE_MS.
+test('an input with lines left keeps blocking after its first command, however long ago it was sent', () => {
+  const s = setup().ready();
+  const first = s.agent('a\rb\r');
+  s.mark('C');
+  s.wait(SETTLE_MS * 2);
+  s.print('a\n');
+  s.prompt(0, 0);
+  s.wait(SPLIT_GRACE_MS - 1);
+  assert.deepEqual(s.status(s.agent('c\r')), untracked('other-input'));
+  assert.deepEqual(s.status(first), untracked('other-input', [[0, 'a\n']]));
+});
+
+// Invariant: such output starts at the prompt the line was typed at, not at an earlier prompt or command.
+test('the output of a line that ran nothing starts at its own prompt', () => {
+  const s = setup().ready();
+  s.agent('a\r');
+  s.run('one\n');
+  s.agent('\r');
+  s.print('\n');
+  s.mark('P;0;0');
+  s.print('here> ');
+  const r = s.agent('fi\r');
+  s.print('fi\nsyntax error\n');
+  s.prompt(2);
+  assert.deepEqual(s.status(r), [true, null, [[null, 'here> .fi\nsyntax error\n']]]);
+});
+
 // Invariant: each situation at the moment of typing gives its own reason, and nothing is tracked then.
 test('why input cannot be tracked when it is typed', () => {
   const cases = [
