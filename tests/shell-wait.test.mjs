@@ -220,7 +220,7 @@ test('text wins over command, command over exit, exit over untracked, untracked 
   assert.equal((await a.waitFor({ texts: ['nope'], quietMs: 0 }).done).reason, 'command');
 
   const b = typedInto('x\r', { quietMs: 60_000 });
-  b.print(MARK('C'));
+  b.print(`${MARK('C')}? `);
   const later = b.session.type(Buffer.from('y\r'));
   const again = { typed: b.session.commands.recordAt(later), quietMs: 0 };
   assert.deepEqual(ended(await b.waitFor(again).done), ['untracked', 'program-running', []]);

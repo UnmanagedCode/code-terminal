@@ -64,6 +64,12 @@ test('a row that reads like a marker cannot pass for a run', () => {
   assert.equal(new Set(views).size, views.length);
 });
 
+test('ordinary text in brackets is shown as it is', () => {
+  const rows = ['[warn]', '[3 lines of text]', '[rows 1-3]', '[12:30] [info] started', '[]', '--- screenshot'];
+  assert.equal(typed(screen(rows)).split('\n').slice(2).join('\n'), rows.join('\n'));
+  assert.equal(typed(screen(['x'], rows)).split('\n').slice(2, 2 + rows.length).join('\n'), rows.join('\n'));
+});
+
 test('a long run costs one line, and shorter ones than three stay as they are', () => {
   assert.equal(typed(screen(['x', ...Array(60).fill('~'), 'y', 'y'])).split('\n').length, 1 + 1 + 4);
 });

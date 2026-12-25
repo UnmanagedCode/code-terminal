@@ -3,6 +3,7 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { until } from './helpers.mjs';
 import { VIEWS } from '../lib/toolViews.js';
 import { SHELLS, openTools, skipWithout, which } from './realShells.mjs';
 
@@ -85,6 +86,27 @@ for (const name of Object.keys(SHELLS)) {
       s.agent('\r');
       assert.equal((await wait).reason, 'text');
     });
+
+    // Only bash: zsh prints around its prompt, so the two inputs get different positions.
+    for (const [when, line, exitCode] of name !== 'bash' ? [] : [
+      ['before', "printf '\\033[?1049h'; read x; read y; printf '\\033[?1049l'; (exit 6)\n", 6],
+      ['after', 'read x; read y; (exit 5)\n', 5],
+    ]) {
+      it(`a silent program answered at the position it was started at gives its exit code when it finishes ${when} the wait begins`, async (s) => {
+        await s.use('type_shell', { text: "PS1=''; stty -echo; set +o emacs; set +o vi\n" });
+        const { sent, commands, since } = await s.use('type_shell', { steps: [{ text: line, quietMs: 500 }, { text: 'a\n' }] });
+        assert.deepEqual([sent, commands, since], [2, [], s.session.output.end], 'nothing was printed');
+        const finish = () => s.agent('\r');
+        if (when === 'before') {
+          finish();
+          await until(() => s.session.commands.status(s.session.commands.recordAt(since)).done, 10_000, 'the end of the command');
+        }
+        const wait = s.use('wait_shell', { command: true, since });
+        if (when === 'after') finish();
+        const end = await wait;
+        assert.deepEqual([end.reason, end.commands.map((c) => c.exitCode)], ['command', [exitCode]]);
+      });
+    }
 
     it('a command typed at an empty prompt right after clear is running and gives output', async (s) => {
       await s.use('type_shell', { text: "PS1=''; clear\n" });

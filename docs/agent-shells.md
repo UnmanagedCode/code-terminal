@@ -20,7 +20,7 @@ Each shell has one level (`ACCESS_LEVELS`, `shared/terminal.js`), least first:
 
 - **Start:** a shell the user opens (**Restart** included) is `private`; one an agent opens is `type`.
 - **Change:** only `PUT /api/sessions/:id/access` ([protocol](protocol.md#rest)). No tool changes a level. The page's [switch](features.md#the-access-switch) does.
-- Raising a level shares everything the shell has printed, cleared text included, back to the oldest output still kept. Lowering applies to the next call, and `private` ends a call that waits or types, also when the shell is shared again before the call is over.
+- Raising a level shares everything the shell has printed, cleared text included, back to the oldest output still kept. Lowering applies to the next call, and `private` ends a call that reads, waits or types, also when the shell is shared again before the call is over.
 - Levels live in memory: a plugin restart loses them, with the shells.
 
 ## Scope
@@ -162,7 +162,7 @@ A shell's output is also kept as plain text (`lib/outputLog.js`), addressed by *
 | `quiet` | nothing was printed for `quietMs`, counted from the later of the call and the last output, so time spent looking up the caller counts |
 | `timeout` | `timeoutMs` passed |
 
-- `command` needs a `since` that is where an input that pressed Enter was sent (`INVALID_ARGUMENT` otherwise); the last `RECORDS_MAX` such inputs are known. Of two at one position, the latest counts.
+- `command` needs a `since` that is where an input that pressed Enter was sent (`INVALID_ARGUMENT` otherwise); the last `RECORDS_MAX` such inputs are known. Of several at one position, the latest counts; when that is input to a running command that was typed at the same position, the command counts, whether it still runs or has finished.
 - `since` defaults to the moment of the call, so older text is never a match. With an earlier `since`, `match.beforeCall` marks a match printed before the call. `alreadyOnScreen` says whether a wanted text was visible at the moment of the call.
 - The echo of typed input is output too: wait for text the command line does not contain.
 - The longest wait plus the caller lookup's deadline stays below `mcp.timeoutMs` (pinned by `tests/manifest.test.mjs`).

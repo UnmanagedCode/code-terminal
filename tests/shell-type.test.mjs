@@ -256,6 +256,20 @@ test('access lowered and raised while the mirror catches up before the first ste
   }
 });
 
+test('made private and shared again while a read waits for the mirror, the read gives the refusal and no text', async () => {
+  for (const args of [{}, { lines: 5 }, { since: 0 }]) {
+    const s = await ready();
+    s.print('PRIVATE-TEXT');
+    const call = s.call('read_shell', args).then((r) => ({ r }), (e) => ({ e }));
+    await Promise.resolve();
+    retake('private')(s);
+    await s.turns();
+    const { r, e } = await call;
+    assert.deepEqual([r, e?.code], [undefined, 'SHELL_PRIVATE'], JSON.stringify(args));
+    assert.doesNotMatch(e.error, /PRIVATE-TEXT/);
+  }
+});
+
 test('made private and shared again after the last step, typing and waiting still end with the refusal', async () => {
   for (const flushing of [false, true]) {
     for (const [tool, args] of [['type_shell', { text: 'one', quietMs: 200 }], ['wait_shell', { quietMs: 200 }]]) {
@@ -520,6 +534,25 @@ test('the text view names the since of the JSON after every end but a finished c
     s.print('LATER');
     const found = await s.call('wait_shell', { text: ['LATER'], since: Number(since), timeoutMs: 1000 });
     assert.equal(found.reason, 'text', what);
+  }
+});
+
+// Invariant: input a silent program reads, at the position its command was typed at, does not hide that command.
+test('since reaches a command that was answered at its own position, before and after it finishes', async () => {
+  for (const finishedFirst of [true, false]) {
+    const s = await ready();
+    const w = await s.type({ steps: [step('ask\n'), step('a\n')] });
+    s.print(MARK('C'));
+    await s.pass(STEP_QUIET_MS);
+    await s.pass(QUIET_SETTLED_MS);
+    assert.deepEqual([w.result.running, w.result.commands, w.result.since], [true, [], s.session.output.end], 'nothing was printed');
+    const finish = () => s.print(`${MARK('E')}${PROMPT(6)}`);
+    if (finishedFirst) finish();
+    const wait = waitFor(s, w.result.since);
+    await s.turns();
+    if (!finishedFirst) finish();
+    const end = await wait;
+    assert.deepEqual([end.reason, end.commands.map((c) => c.exitCode)], ['command', [6]], `finished first: ${finishedFirst}`);
   }
 });
 

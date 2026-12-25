@@ -367,6 +367,34 @@ test('a start mark counts only at the prompt', () => {
   assert.deepEqual(s.status(r), [true, null, [[0, 'outer inner']]]);
 });
 
+// Invariant: of inputs at one position, a command never gives way to what it read, nor stands for what another program read.
+test('input to a running command stands for that command only when both are at one position', () => {
+  const s = setup().ready();
+  const at = (text) => { s.tracker.agentInput(s.log.end, text); return s.tracker.latest(); };
+  const command = at('x\r');
+  s.mark('C');
+  const answer = at('y\r');
+  assert.notEqual(answer, command);
+  assert.equal(s.tracker.recordAt(s.log.end), command, 'while it runs');
+  s.mark('P;6;0');
+  assert.equal(s.tracker.recordAt(s.log.end), command, 'once it has finished');
+  assert.deepEqual(s.status(command), [true, null, [[6, '']]]);
+
+  // The user's program, at the same position: the finished command is not its result.
+  s.user();
+  s.mark('C');
+  const toUsers = at('z\r');
+  assert.equal(s.tracker.recordAt(s.log.end), toUsers);
+  assert.deepEqual(s.status(toUsers), untracked('program-running'));
+
+  const moved = setup().ready();
+  moved.agent();
+  moved.mark('C');
+  moved.print('? ');
+  const later = moved.agent('y\r');
+  assert.equal(later, moved.tracker.latest(), 'at a position of its own it counts itself');
+});
+
 test('fake marks add at most one command per line typed, and old inputs are forgotten', () => {
   const s = setup().ready();
   const r = s.agent('a\rb\r');
