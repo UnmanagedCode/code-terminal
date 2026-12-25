@@ -3,6 +3,7 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { SETTLE_MS } from '../lib/commandTracker.js';
+import { until } from './helpers.mjs';
 import { SHELLS, openShell, skipWithout } from './realShells.mjs';
 
 // A program that prints `on` once it runs. bash itself can lose a Ctrl+C that
@@ -184,6 +185,27 @@ for (const name of Object.keys(SHELLS)) {
         assert.deepEqual(await s.wait(s.agent('echo mine2\r')), one(0, 'mine2\n'));
       }, slow);
     }
+
+    // Invariant: each input of the user's reaches both the page, as a change of the
+    // unfinished line, and the tracker; what an agent types changes no line and is still answered.
+    it('the page hears the user\'s line open and close, and an agent\'s command after it is its own', async (s) => {
+      const heard = () => s.page.textOut().flatMap((m) => (m.type === 'hello' || m.type === 'userLine' ? [m.userLine ?? m.open] : []));
+      await until(() => heard().length > 0, 10_000, 'hello');
+      assert.deepEqual(heard(), [false]);
+      const at = s.user('echo us');
+      assert.deepEqual(heard(), [false, true]);
+      s.user('ers; (exit 8)');
+      assert.deepEqual(heard(), [false, true]);
+      s.user('\r');
+      assert.deepEqual(heard(), [false, true, false]);
+      assert.deepEqual(await s.wait(s.agent('echo soon\r')), ['untracked', 'user-typed', []]);
+      await s.shows('\nusers\n', at);
+      await s.shows('\nsoon\n', at);
+      await s.prompt(at);
+      s.skip(SETTLE_MS);
+      assert.deepEqual(await s.wait(s.agent('echo mine; (exit 3)\r')), one(3, 'mine\n'));
+      assert.deepEqual(heard(), [false, true, false]);
+    });
 
     it('inside a block the user left open an agent is not tracked, however long ago', async (s) => {
       const at = s.user('for i in 1 2\r');
