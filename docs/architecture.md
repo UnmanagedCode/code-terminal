@@ -91,8 +91,9 @@ Programs ask the terminal things (device attributes, cursor position, modes, col
 
 - **Output filter:** an allowlist (`CSI`, `MODES`, `ESC`, `OSC`, `COLOURS`) of what xterm.js handles, minus what asks something. Terminals answer many queries xterm.js ignores, so a list of queries to drop would never be complete. The allowlist also bounds what a program can leave switched on, so `RESTORE` has to cover it: a mode added to `MODES` needs its reset there.
 - **Cut messages:** the backend cuts at `TERMINAL_WRITE_MAX_BYTES` (`lib/session.js`), also inside a sequence, so `Screen` keeps an unfinished one until the next message.
-- **Restoring:** in `finally`, with the ending signals turned into exceptions, so every end takes the same path. Three things are tracked, because undoing them blindly does harm: the alternate screen, the colours set (a reset would lose the user's palette) and origin mode (a reset moves the cursor).
-- **Input against output:** the terminal is not read while more than `OUTBOX_LIMIT_BYTES` waits to be sent, and no send blocks, so a paste into a program that echoes cannot stall both directions.
+- **Restoring:** in `finally`, with the ending signals turned into exceptions, so every end takes the same path. What cannot be undone blindly is tracked: how the alternate screen was turned on (only `?1049` saves the cursor), the colours set (a reset would lose the user's palette) and origin mode (a reset moves the cursor).
+- **Input against output:** no send blocks, so a paste into a program that echoes cannot stall both directions. The terminal is always read, because the detach key sits behind whatever was pasted before it; past `OUTBOX_LIMIT_BYTES` unsent, input is dropped to bound memory.
+- **Detaching** (`Socket.finish`): sends the rest and a Close, and waits for the server's, which proves that the input was read. Exiting with output unread would reset the connection and lose it. The wait ends once the server takes nothing for `LEAVE_WAIT_S`.
 - **Reports:** a read that ends in what may be the start of a report is held for `REPORT_WAIT_S`, then counts as keys.
 
 ## Worktree sweep

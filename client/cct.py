@@ -27,11 +27,13 @@ FAILED = 255
 # How long a detach key waits for a second one, and the start of a report for its rest.
 DETACH_WAIT_S = 0.5
 REPORT_WAIT_S = 0.05
-# Unsent input past which the terminal is not read. Reading on, with a program that echoes, would fill
-# every buffer on the way in both directions.
-OUTBOX_LIMIT_BYTES = 64 * 1024
+# How long a detach waits for a server that takes nothing more.
+LEAVE_WAIT_S = 2
+# Unsent input past which more is dropped, with a bell. The terminal is always read: the detach key may be next.
+OUTBOX_LIMIT_BYTES = 16 * 1024 * 1024
 CHUNK_BYTES = 64 * 1024
 ENDING_SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT, signal.SIGQUIT)
+ADDRESS_HELP = 'where code-conductor answers (default: $CCT_ENDPOINT, else %s)' % DEFAULT_ENDPOINT
 NOT_CC = 'is not code-conductor with the code-terminal plugin'
 
 # WebSocket opcodes (RFC 6455).
@@ -48,6 +50,10 @@ class Interrupted(Exception):
     """One of ENDING_SIGNALS came."""
 
 
+def unreachable(error):
+    return Failure('cannot reach: %s (--endpoint or CCT_ENDPOINT sets the address)' % error)
+
+
 class Endpoint:
     """cc's address, and every connection to the plugin behind it."""
 
@@ -55,11 +61,15 @@ class Endpoint:
         self.url = url
         try:
             parts = urlsplit(url)
-            port = parts.port or 80
+            port = 80 if parts.port is None else parts.port
         except ValueError as e:
             raise Failure(str(e))
-        if parts.scheme != 'http' or not parts.hostname or parts.username is not None or parts.query or parts.fragment:
+        if parts.scheme != 'http' or not parts.hostname:
             raise Failure('is not an http:// address')
+        if parts.username is not None or parts.query or parts.fragment or '/plugins/' in parts.path:
+            raise Failure("the endpoint is cc's base address, such as %s" % DEFAULT_ENDPOINT)
+        if port == 0 or not parts.path.isascii():
+            raise Failure('has port 0' if port == 0 else 'has a path that is not ASCII')
         self.address = (parts.hostname, port)
         # The plugin's request guard wants the pair a browser would send for this address.
         name = '[%s]' % parts.hostname if ':' in parts.hostname else parts.hostname
@@ -71,7 +81,7 @@ class Endpoint:
         try:
             return socket.create_connection(self.address, timeout)
         except (OSError, UnicodeError) as e:
-            raise Failure('cannot reach: %s' % e)
+            raise unreachable(e)
 
     def request(self, method, path, body=None, key=None, timeout=None):
         """The value of `key` in the answer; without a key, the answer has to be empty."""
@@ -83,7 +93,7 @@ class Endpoint:
             response = connection.getresponse()
             text = response.read()
         except OSError as e:
-            raise Failure('cannot reach: %s' % e)
+            raise unreachable(e)
         except http.client.HTTPException:
             raise Failure(NOT_CC)
         finally:
@@ -117,7 +127,7 @@ class Endpoint:
                     break
                 head += data
         except OSError as e:
-            raise Failure('cannot reach: %s' % e)
+            raise unreachable(e)
         head, _, received = head.partition(b'\r\n\r\n')
         status = head.partition(b'\r\n')[0].decode('latin-1')
         if not status.startswith('HTTP/1.1 101'):
@@ -196,6 +206,26 @@ class Socket:
                     whole, self.fragments = self.fragments, b''
                     yield self.kind, whole
 
+    def finish(self):
+        """Delivers what waits to be sent, unless the server stops taking it.
+
+        Its answer to a Close proves that it read all before. Without that wait, exiting with output
+        unread resets the connection, and the server's side then drops input it has not read yet.
+        """
+        self.send(CLOSE, CLOSE_NORMAL)
+        until = time.monotonic() + LEAVE_WAIT_S
+        try:
+            while time.monotonic() < until and not any(opcode == CLOSE for opcode, _ in self.messages()):
+                unsent = len(self.outbox)
+                self.flush()
+                if len(self.outbox) < unsent:
+                    until = time.monotonic() + LEAVE_WAIT_S
+                ready, _, _ = select.select([self.sock], [self.sock] if self.outbox else [], [], LEAVE_WAIT_S)
+                if ready:
+                    self.receive()
+        except Failure:
+            pass
+
 
 C1 = re.compile(rb'\xc2([\x80-\x9f])')
 SEQUENCE = re.compile(
@@ -216,7 +246,7 @@ MODES = {
     '?': {'1', '6', '7', '9', '12', '25', '45', '47', '66', '1000', '1002', '1003', '1004', '1006',
           '1016', '1047', '1048', '1049', '2004', '2026'},
 }
-ALTERNATE_SCREEN = {'47', '1047', '1049'}
+ALTERNATE_SCREEN = {'47', '1047', '1049'}  # Only 1049 saves the cursor.
 ESC = re.compile(rb'[78DEHM=>cno|}~]|#8|[()*+./-][0-~]')
 OSC = {b'0', b'1', b'2', b'8', b'104', b'110', b'111', b'112'}
 PALETTE, LAST_COLOUR = 4, 12  # OSC 4; OSC 10, 11 and 12 are the foreground, background and cursor.
@@ -228,7 +258,7 @@ RESTORE = (
     b'\x1b[?1;45;9;1000;1002;1003;1004;1006;1016;2004;2026;12;66l\x1b[4;20l\x1b[?7;25h\x1b>'
     b'\x1b7\x1b[r\x1b8'  # Resetting the scroll region moves the cursor.
     b'\x1b[m\x0f\x1b(B\x1b[0 q\x1b]8;;\x07')
-RESTORE_ORIGIN = b'\x1b[?6l\x1b[999B'  # Moves the cursor to the top, so then to the bottom.
+TO_BOTTOM = b'\x1b[?6l\x1b[999B'  # Leaving origin mode moves the cursor to the top.
 LEAVE = b'\x1b[23;0t\r\n'
 
 
@@ -240,7 +270,7 @@ class Screen:
 
     def __init__(self):
         self.unfinished = b''
-        self.alternate = False
+        self.alternate = None  # The mode that turned the alternate screen on.
         self.origin = False  # Whether origin mode was ever on: a restored cursor can bring it back.
         self.colours = set()  # The OSC numbers that reset the colours set.
 
@@ -274,7 +304,7 @@ class Screen:
         if not sequence['esc'] or not ESC.fullmatch(sequence['esc']):
             return b''
         if sequence['esc'] == b'c':
-            self.alternate = False
+            self.alternate = None
         return sequence[0]
 
     def _csi(self, head, final):
@@ -288,8 +318,9 @@ class Screen:
             modes = [p for p in parameters.decode().split(';') if p in MODES.get(prefix.decode(), ())]
             if not modes:
                 return controls
-            if prefix and ALTERNATE_SCREEN.intersection(modes):
-                self.alternate = final == b'h'
+            switches = [m for m in modes if m in ALTERNATE_SCREEN]
+            if switches:
+                self.alternate = (self.alternate or switches[0]) if final == b'h' else None
             if prefix and '6' in modes:
                 self.origin = True
             parameters = ';'.join(modes).encode()
@@ -317,8 +348,9 @@ class Screen:
     def restore(self):
         """What brings the terminal back to its defaults, whatever passed."""
         colours = b''.join(b'\x1b]%d\x07' % number for number in sorted(self.colours))
-        return ((b'\x1b[?1049l' if self.alternate else b'') + RESTORE
-                + (RESTORE_ORIGIN if self.origin else b'') + colours + LEAVE)
+        cursor_lost = self.origin or self.alternate in ('47', '1047')
+        return ((b'\x1b[?%sl' % self.alternate.encode() if self.alternate else b'') + RESTORE
+                + (TO_BOTTOM if cursor_lost else b'') + colours + LEAVE)
 
 
 # Focus and mouse reports: what a terminal sends unasked that is not a key.
@@ -333,14 +365,14 @@ class Keyboard:
         self.detach_key = detach_key
         self.detached = False
         self.detach_at = None  # Set while one press waits for a second.
-        self.held = b''  # What may be the start of a report.
-        self.held_until = None
+        self.held = None  # What may be the start of a report, and until when it waits for the rest.
 
     def feed(self, data):
         """What to send for `data`, as (bytes, whether they are keys)."""
-        data = self.held + data
+        if self.held:
+            data = self.held[0] + data
         start = REPORT_START.search(data)
-        self._hold(data[start.start():] if start else b'')
+        self.held = (data[start.start():], time.monotonic() + REPORT_WAIT_S) if start else None
         for i, part in enumerate(REPORT.split(data[:start.start()] if start else data)):
             if i % 2:
                 yield part, False
@@ -350,21 +382,16 @@ class Keyboard:
     def expire(self):
         """The same for what was held and has waited long enough."""
         now = time.monotonic()
-        if self.held and now >= self.held_until:
-            held = self.held
-            self._hold(b'')
-            yield from self._keys(held)
+        if self.held and now >= self.held[1]:
+            (data, _), self.held = self.held, None
+            yield from self._keys(data)
         if self.detach_at and now >= self.detach_at:
             self.detached = True
 
     def timeout(self):
         """Seconds until `expire` has work, or None."""
-        times = [t for t in (self.held_until, self.detach_at) if t]
+        times = [t for t in (self.held and self.held[1], self.detach_at) if t]
         return max(0, min(times) - time.monotonic()) if times else None
-
-    def _hold(self, data):
-        self.held = data
-        self.held_until = time.monotonic() + REPORT_WAIT_S if data else None
 
     def _keys(self, data):
         if data and self.detach_at:
@@ -397,16 +424,28 @@ def interrupt(number, _frame):
     raise Interrupted(number)
 
 
-def attach(endpoint, shell, detach_key):
-    """Shows `shell` in this terminal until something ends that; returns (exit code, message)."""
-    if not any(row['id'] == shell for row in endpoint.request('GET', 'api/sessions', key='sessions')):
-        raise Failure('no shell %s' % shell)
+def is_there(endpoint, shell):
+    return any(row['id'] == shell for row in endpoint.request('GET', 'api/sessions', key='sessions'))
+
+
+def dial(endpoint, shell):
+    if not is_there(endpoint, shell):
+        raise Failure('no shell %s; cct ls lists them' % shell)
+    return endpoint.websocket('api/sessions/%s/io?cols=%d&rows=%d' % ((quote(shell, safe=''),) + window()))
+
+
+def watch_size():
+    """A descriptor that becomes readable when the terminal's size changes."""
     # A resize has to end `select`, which Python resumes after a signal handler.
     resized, wake = os.pipe()
     os.set_blocking(wake, False)
     signal.set_wakeup_fd(wake)
     signal.signal(signal.SIGWINCH, lambda *_: None)
-    ws = endpoint.websocket('api/sessions/%s/io?cols=%d&rows=%d' % ((quote(shell, safe=''),) + window()))
+    return resized
+
+
+def attach(ws, shell, detach_key, resized):
+    """Shows `shell` in this terminal until something ends that; returns (exit code, message)."""
     screen = Screen()
     saved = termios.tcgetattr(0)
     try:
@@ -420,11 +459,10 @@ def attach(endpoint, shell, detach_key):
             write(screen.restore())
         except OSError:
             pass  # The terminal is gone.
-        finally:
-            try:
-                termios.tcsetattr(0, termios.TCSAFLUSH, saved)
-            except termios.error:
-                pass
+        try:
+            termios.tcsetattr(0, termios.TCSAFLUSH, saved)
+        except termios.error:
+            pass
 
 
 def relay(ws, screen, keyboard, resized, shell):
@@ -454,9 +492,9 @@ def relay(ws, screen, keyboard, resized, shell):
             ws.send(CLOSE, CLOSE_NORMAL)
         ws.flush()
         if keyboard.detached:
+            ws.finish()
             return 0, '[detached from %s]' % shell
-        readers = [ws.sock, resized] + ([0] if len(ws.outbox) <= OUTBOX_LIMIT_BYTES else [])
-        ready, _, _ = select.select(readers, [ws.sock] if ws.outbox else [], [], keyboard.timeout())
+        ready, _, _ = select.select([ws.sock, resized, 0], [ws.sock] if ws.outbox else [], [], keyboard.timeout())
         if ws.sock in ready:
             ws.receive()
         if resized in ready:
@@ -471,6 +509,9 @@ def relay(ws, screen, keyboard, resized, shell):
             typed += keyboard.feed(data)
         typed += keyboard.expire()
         for data, is_key in typed:
+            if len(ws.outbox) > OUTBOX_LIMIT_BYTES:
+                write(b'\x07')
+                continue
             if is_key:
                 ws.send(TEXT, b'{"type":"key"}')
             ws.send(BINARY, data)
@@ -502,10 +543,10 @@ def print_shells(rows):
 
 
 def parse_arguments():
-    parser = argparse.ArgumentParser(prog='cct', description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(prog='cct', description=__doc__.splitlines()[0],
+                                     epilog='Every command takes --endpoint URL after its name: %s.' % ADDRESS_HELP)
     common = argparse.ArgumentParser(add_help=False)
-    common.add_argument('--endpoint', metavar='URL', default=os.environ.get('CCT_ENDPOINT') or DEFAULT_ENDPOINT,
-                        help='where code-conductor answers (default: $CCT_ENDPOINT, else %s)' % DEFAULT_ENDPOINT)
+    common.add_argument('--endpoint', metavar='URL', default=os.environ.get('CCT_ENDPOINT') or DEFAULT_ENDPOINT, help=ADDRESS_HELP)
     attaching = argparse.ArgumentParser(add_help=False)
     attaching.add_argument('--detach-key', metavar='KEY', type=detach_key, default='ctrl-]',
                            help='leaves the shell running; press it twice to send it (default: ctrl-])')
@@ -533,15 +574,20 @@ def run(arguments):
     if arguments.command == 'ls':
         print_shells(endpoint.request('GET', 'api/sessions', key='sessions'))
     elif arguments.command == 'attach':
-        return attach(endpoint, arguments.shell, arguments.detach_key)
+        resized = watch_size()
+        return attach(dial(endpoint, arguments.shell), arguments.shell, arguments.detach_key, resized)
     elif arguments.command == 'open':
+        resized = watch_size()
         cols, rows = window()
         body = {'project': arguments.project, 'worktree': arguments.worktree, 'cols': cols, 'rows': rows}
         shell = endpoint.request('POST', 'api/sessions', body, key='id', timeout=OPEN_TIMEOUT_S)
         try:
-            return attach(endpoint, shell, arguments.detach_key)
+            ws = dial(endpoint, shell)
         except Failure as e:
-            raise Failure('%s (opened shell %s)' % (e, shell))
+            if is_there(endpoint, shell):
+                raise Failure('%s (opened shell %s)' % (e, shell))
+            raise
+        return attach(ws, shell, arguments.detach_key, resized)
     else:
         path = 'api/sessions/' + quote(arguments.shell, safe='')
         if arguments.command == 'access':

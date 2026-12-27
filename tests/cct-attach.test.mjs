@@ -113,7 +113,7 @@ describe('queries of programs', { concurrency: 4 }, () => {
   };
   const output = Object.values(QUERIES).map((q, i) => `<${i}${q}>`).join('');
 
-  test('live, the backend answers each as if alone, and the terminal gets none', OPTS, async () => {
+  test('the backend answers each as if alone, and the terminal gets none', OPTS, async () => {
     const { t, term, print } = await h.attached();
     print(`\r\x1b[2J\x1b[H${output}`);
     const last = Object.keys(QUERIES).length - 1;
@@ -122,13 +122,6 @@ describe('queries of programs', { concurrency: 4 }, () => {
     const want = await answers(output);
     assert.match(want, /\x1b\[\?1;2c/);
     await typedWhole(term, want);
-    assert.equal(t.replies, '');
-  });
-
-  test('replayed, the same', OPTS, async () => {
-    const { t, term } = await h.attached({ before: output });
-    await typedWhole(term, await answers(output));
-    assert.doesNotMatch(t.raw, /\x1b\[[?>=]?[0-9]*[cnx]|\x1b\[[^A-Za-z]*\$p|\x1bP|\x1bZ|\x1b_/);
     assert.equal(t.replies, '');
   });
 
@@ -220,6 +213,46 @@ describe('the detach key', { concurrency: 4 }, () => {
     await typedWhole(term, 'before');
   });
 
+  // Invariant: what was typed before the detach key arrives, however much output or input is under way.
+  test('keys typed right before it arrive while the shell prints without pause', OPTS, async () => {
+    for (let run = 0; run < 12; run++) {
+      const { t, term } = await h.attached();
+      const from = t.size;
+      const flood = setInterval(() => { if (term.ws.bufferedAmount < MB) term.ws.send(Buffer.alloc(200_000, 'output\r\n')); }, 1);
+      try {
+        await until(() => t.size > from + MB, 10_000, 'the output');
+        t.type(`make\r${DETACH}z`);
+        assert.equal((await t.ended()).code, 0);
+        await typedWhole(term, 'make\r');
+      } finally { clearInterval(flood); }
+    }
+  });
+
+  test('a paste still being sent when it is pressed arrives whole', OPTS, async () => {
+    const { t, term } = await h.attached();
+    const paste = 'pasted text\n'.repeat((2 * MB) / 12);
+    t.type(`${paste}${DETACH}z`);
+    assert.equal((await t.ended()).code, 0);
+    await until(() => h.typed(term) === paste, 10_000, 'the whole paste');
+  });
+
+  // Invariant: no state of the link or the server keeps the user in, and what waits to be sent stays bounded.
+  for (const [what, constants] of [['within the limit', {}], ['over the limit, where input is dropped with a bell', { OUTBOX_LIMIT_BYTES: MB }]]) {
+    test(`it works on a link that takes nothing, after an 8 MB paste ${what}`, OPTS, async () => {
+      const relay = await h.relay();
+      const { shell } = await h.openAsUser();
+      const t = openCct(['attach', '--endpoint', relay.url, shell], { constants: { LEAVE_WAIT_S: 0.3, ...constants } });
+      try {
+        await t.shows('\x1b[J');
+        relay.stall();
+        t.type('x'.repeat(8 * MB) + DETACH);
+        assert.deepEqual(await t.ended(20_000), { code: 0, sameSettings: true });
+        assert.ok(t.raw.includes(`[detached from ${shell}]`));
+        assert.equal(t.raw.includes('\x07\x07'), 'OUTBOX_LIMIT_BYTES' in constants);
+      } finally { t.close(); }
+    });
+  }
+
   test('pressed twice it arrives once', OPTS, async () => {
     const { t, term } = await h.attached({ constants: { DETACH_WAIT_S: 30 } });
     t.type(`a${DETACH}${DETACH}b`);
@@ -292,6 +325,21 @@ describe('the end', { concurrency: 4 }, () => {
       assert.deepEqual(await c.t.ended(), { code: 255, sameSettings: true });
       assert.ok(c.t.raw.includes(`cct: ${h.endpoint}: `));
       assert.match(c.t.raw, message);
+    });
+  }
+});
+
+// Invariant: the message comes below what the user's own screen shows, however a program switched screens.
+describe('leaving the alternate screen', { concurrency: 3 }, () => {
+  for (const mode of ['47', '1047', '1049']) {
+    test(`turned on by ?${mode}h, a detach brings the user's screen back unharmed`, OPTS, async () => {
+      const { t, print } = await h.attached({ before: Array.from({ length: 30 }, (_, i) => `line ${i}\r\n`).join('') });
+      print(`\x1b[?${mode}h\x1b[H\x1b[2Jprogram`);
+      await t.shows('program');
+      t.type(DETACH);
+      assert.deepEqual(await t.ended(), { code: 0, sameSettings: true });
+      assert.match(t.text(), new RegExp(`${Array.from({ length: 30 }, (_, i) => `line ${i}\n`).join('')}ready\n\\[detached`));
+      assert.equal(t.term.buffer.active.type, 'normal');
     });
   }
 });

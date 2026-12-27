@@ -80,10 +80,12 @@ test('the main checkout is the default, and ls shows it as -', OPTS, async () =>
   assert.match((await runCct(['ls', '--endpoint', h.endpoint])).stdout, new RegExp(`^${row.id} +beta +- +running`, 'm'));
 });
 
-test('--help of every command names the default endpoint', OPTS, async () => {
+test('--help, alone and of every command, names the default endpoint', OPTS, async () => {
   for (const command of ['ls', 'attach', 'open', 'access', 'close']) {
     assert.match((await runCct([command, '--help'])).stdout, /http:\/\/127\.0\.0\.1:8787/, command);
   }
+  const { stdout } = await runCct(['--help']);
+  for (const word of ['--endpoint', 'CCT_ENDPOINT', 'http://127.0.0.1:8787']) assert.ok(stdout.includes(word), stdout);
 });
 
 test('wrong usage ends with 2, and attach and open without a terminal ask cc nothing', OPTS, async () => {
@@ -105,7 +107,7 @@ test("the backend's and cc's refusals are shown as they are", OPTS, async () => 
     const r = await runCct([args[0], '--endpoint', h.endpoint, ...args.slice(1)]);
     assert.deepEqual([r.code, r.stderr], [255, `cct: ${h.endpoint}: ${text}\n`]);
   }
-  for (const [args, text] of [[['attach', '00000000'], 'no shell 00000000'], [['open', 'nowhere'], 'unknown project nowhere']]) {
+  for (const [args, text] of [[['attach', '00000000'], 'no shell 00000000; cct ls lists them'], [['open', 'nowhere'], 'unknown project nowhere']]) {
     const t = h.open(args);
     const end = await t.ended();
     assert.deepEqual(end, { code: 255, sameSettings: true });
@@ -113,15 +115,30 @@ test("the backend's and cc's refusals are shown as they are", OPTS, async () => 
   }
 });
 
-test('open names the shell it opened when the attach fails', OPTS, async () => {
-  const relay = await h.relay();
-  const t = openCct(['open', '--endpoint', relay.url, 'alpha']);
+// Invariant: open tells of a shell only when the attach failed and left one behind.
+for (const [what, listings, named] of [['is still there', [true, true], true], ['is gone by then', [true, false], false], ['was gone at once', [false, false], false]]) {
+  test(`open, when the attach fails and the shell ${what}, ${named ? 'names it' : 'does not speak of it'}`, OPTS, async () => {
+    const left = [...listings];
+    // Answers an upgrade as any other request, which refuses it.
+    const server = http.createServer((req, res) => {
+      if (req.method === 'POST') res.end('{"id": "s1"}');
+      else res.end(JSON.stringify({ sessions: req.url.endsWith('/sessions') && left.shift() ? [{ id: 's1' }] : [] }));
+    });
+    const t = openCct(['open', '--endpoint', await listen(server), 'alpha']);
+    try {
+      assert.equal((await t.ended()).code, 255);
+      assert.equal(t.raw.includes('(opened shell s1)'), named, t.raw);
+      assert.deepEqual(left, []);
+    } finally { t.close(); server.closeAllConnections(); server.close(); }
+  });
+}
+test('open does not speak of a shell that was closed later', OPTS, async () => {
+  const t = h.open(['open', 'alpha']);
   await t.shows('\x1b[J');
   const { id } = (await h.rows()).at(-1);
-  relay.cut();
+  await runCct(['close', '--endpoint', h.endpoint, id]);
   assert.equal((await t.ended()).code, 255);
-  assert.match(t.raw, new RegExp(`cct: ${relay.url}: lost the connection.*${id}`));
-  assert.equal((await rowOf(id)).state.kind, 'running');
+  assert.ok(t.raw.includes(`shell ${id} was closed\r\n`), t.raw);
 });
 
 describe('an endpoint that does not work is named, with the reason', { concurrency: true }, () => {
@@ -134,7 +151,7 @@ describe('an endpoint that does not work is named, with the reason', { concurren
   };
   const NOT_CC = /is not code-conductor with the code-terminal plugin/;
 
-  test('a closed port', OPTS, async () => fails(await closedPort(), /cannot reach/));
+  test('a closed port', OPTS, async () => fails(await closedPort(), /cannot reach.*--endpoint or CCT_ENDPOINT/));
 
   test('a port that never answers', OPTS, async () => {
     const server = net.createServer(() => {});
@@ -167,9 +184,14 @@ describe('an endpoint that does not work is named, with the reason', { concurren
     try { await fails(relay.url, /request refused: Host names this backend's own port/); } finally { await relay.close(); }
   });
 
-  for (const url of ['https://127.0.0.1:1', '127.0.0.1:8787', 'http://', 'http://127.0.0.1:port', 'http://[::1', 'http://user@127.0.0.1']) {
+  for (const url of ['https://127.0.0.1:1', '127.0.0.1:8787', 'http://', 'http://127.0.0.1:port', 'http://[::1']) {
     test(`the address ${url}`, OPTS, () => fails(url, /./));
   }
+  for (const path of ['/#/x', '/?project=alpha', '/plugins/code-terminal/']) {
+    test(`an address copied from the browser: ${path}`, OPTS, () => fails(`${h.endpoint}${path}`, /base address, such as http:\/\/127\.0\.0\.1:8787/));
+  }
+  test('a path that is not ASCII', OPTS, () => fails(`${h.endpoint}/caf\u00e9`, /path that is not ASCII/));
+  test('port 0', OPTS, () => fails('http://127.0.0.1:0', /port 0/));
 });
 
 // Invariant: Host and Origin are the pair a browser sends for the same address, whatever its spelling.

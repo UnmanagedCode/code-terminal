@@ -127,12 +127,13 @@ curl -fsSo cct http://127.0.0.1:8787/plugins/code-terminal/cct.py && chmod +x cc
 | `cct access <id> <level>` | sets [what agents may do](#the-access-switch): `private`, `read` or `type` |
 | `cct close <id>` | ends a shell, also a running one, without asking |
 
-- **Endpoint:** `--endpoint <url>` on any command, else `CCT_ENDPOINT`, else `DEFAULT_ENDPOINT` (`client/cct.py`), which `--help` shows. `http` only; a path before `/plugins/` is kept.
+- **Endpoint:** `--endpoint <url>` on any command, else `CCT_ENDPOINT`, else `DEFAULT_ENDPOINT` (`client/cct.py`), which `--help` shows. It is cc's base address, not the page's; `http` only.
 - **From another machine**, through a tunnel: `ssh -N -L 8787:127.0.0.1:8787 <host>`. Such a tunnel exposes all of cc, which has no login, to everyone who can reach its local end.
-- **Detach key:** `Ctrl+]`, or `--detach-key ctrl-<char>`. The client leaves after `DETACH_WAIT_S`, or at once when another key follows, and the shell goes on. Pressed twice, the key goes to the program once.
+- **Detach key:** `Ctrl+]`, or `--detach-key ctrl-<char>`. The client leaves after `DETACH_WAIT_S`, or at once when another key follows, and the shell goes on. Pressed twice, the key goes to the program once. What you typed before it still arrives, unless the server takes nothing for `LEAVE_WAIT_S`.
+- **Large pastes:** once `OUTBOX_LIMIT_BYTES` of input waits to be sent, further input is dropped, with a bell, so that the detach key is always read.
 - **One client per shell:** attaching takes the shell from the page or `cct` that shows it, and the page's **Reattach here** takes it back.
 - **Your keys** hold agents back exactly as [in the page](#when-your-line-blocks-agents). In a full-screen program without mouse support most terminals turn the wheel into arrow keys, which count as keys: that can stop an agent's running `steps`.
-- **The terminal** gets its modes, colours, title and settings back however the client ends, except by SIGKILL; tab stops a program changed stay changed. The text that was on it moves into its scrollback at the start.
+- **The terminal** gets its modes, colours, title and settings back when the client ends by itself or by a signal in `ENDING_SIGNALS` (`client/cct.py`); another signal, such as SIGKILL, leaves it as the program had it, and `reset` helps. Tab stops a program changed stay changed. The text that was on it moves into its scrollback at the start.
 - **Not passed on:** anything the page's xterm would not act on, such as clipboard writes, notifications, images and the kitty keyboard protocol, and every query: the backend answers those. Colour queries get the colours the page last reported.
 - A shell opened here is one of your own, Private; the page shows it under [shells no pane shows](#tabs).
 - Do not attach to a shell from inside itself: it prints its own output until you detach.

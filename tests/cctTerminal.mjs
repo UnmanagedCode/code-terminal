@@ -134,10 +134,13 @@ export async function startRelay(target, { host = '127.0.0.1', port = 0 } = {}) 
     }
   });
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, host, resolve); });
+  // Reads nothing more, but keeps the connections open.
+  const stall = () => { for (const s of sockets) { s.unpipe(); s.pause(); } };
   const cut = () => { for (const s of sockets) s.destroy(); };
   return {
     url: `http://${host}:${server.address().port}`,
     cut,
+    stall,
     close: () => { cut(); return new Promise((r) => { server.close(r); }); },
   };
 }
