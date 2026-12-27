@@ -75,8 +75,8 @@
 
 - **Restart** opens a new shell in the same checkout, in the same pane.
 - **Reload** keeps shells: each pane reattaches and replays its screen and scrollback (up to `SCROLLBACK_LINES`, `lib/session.js`), including a full-screen program's alternate screen and modes such as bracketed paste.
-- **One client per shell:** only **Reattach here** and `cct attach` take a shell from whoever has it. A pane that reconnects, a reload, a tab switch and a return to cc's view get back the shell this browser tab had; if another window or `cct` took it meanwhile, the pane shows **Reattach here**, blank until clicked when it is a new one. A banner, a link and **Show** take no shell either.
-- **Second window:** it shows **Reattach here** for a shell the first one has. A duplicated browser tab is the exception: it takes the shells and the original shows the button. Until one of them clicks **Reattach here**, a reload or a tab switch in either takes the shells back.
+- **One client per shell:** only **Reattach here** and `cct attach` take a shell from whoever has it. A pane that reconnects, a reload, a tab switch and a return to cc's view get back the shell this browser tab had; if another window or `cct` has it now, the pane shows **Reattach here**, blank until clicked when it is a new one. A banner, a link and **Show** take no shell either.
+- **Second window:** it shows **Reattach here** for a shell the first one has. A duplicated browser tab is the exception: it takes the shells and the original shows the button. Until you click **Reattach here** for a shell in one of them, a reload or a tab switch in either takes that shell back.
 
 ## Shells agents use
 
