@@ -129,7 +129,7 @@ curl -fsSo cct http://127.0.0.1:8787/plugins/code-terminal/cct.py && chmod +x cc
 
 - **Endpoint:** `--endpoint <url>` on any command, else `CCT_ENDPOINT`, else `DEFAULT_ENDPOINT` (`client/cct.py`), which `--help` shows. It is cc's base address, not the page's; `http` only.
 - **From another machine**, through a tunnel: `ssh -N -L 8787:127.0.0.1:8787 <host>`. Such a tunnel exposes all of cc, which has no login, to everyone who can reach its local end.
-- **Detach key:** `Ctrl+]`, or `--detach-key ctrl-<char>`. The client leaves after `DETACH_WAIT_S`, or at once when another key follows, and the shell goes on. Pressed twice, the key goes to the program once. What you typed before it still arrives, unless the server takes nothing for `LEAVE_WAIT_S`.
+- **Detach key:** `Ctrl+]`, or `--detach-key ctrl-<char>`. The client leaves after `DETACH_WAIT_S`, or at once when another key follows, and the shell goes on. Pressed twice, the key goes to the program once. The client first sends what you typed before it, and waits for the server to confirm that it read everything. When it takes nothing more for `LEAVE_WAIT_S`, or a slow link holds the confirmation back that long, the client leaves without it and adds `input typed last may not have arrived`.
 - **Large pastes:** once `OUTBOX_LIMIT_BYTES` of input waits to be sent, further input is dropped, with a bell, so that the detach key is always read.
 - **One client per shell:** attaching takes the shell from the page or `cct` that shows it, and the page's **Reattach here** takes it back.
 - **Your keys** hold agents back exactly as [in the page](#when-your-line-blocks-agents). In a full-screen program without mouse support most terminals turn the wheel into arrow keys, which count as keys: that can stop an agent's running `steps`.
@@ -141,7 +141,7 @@ curl -fsSo cct http://127.0.0.1:8787/plugins/code-terminal/cct.py && chmod +x cc
 | The attach ended because | Exit code | Message |
 |---|---|---|
 | the shell exited | its code, or 128 + the signal's number | `[shell <id> exited]` |
-| you detached | 0 | `[detached from <id>]` |
+| you detached | 0 | `[detached from <id>]`, and a warning when the last input is not confirmed |
 | another client attached | 0 | `[<id> is now open in another window]` |
 | the shell was closed, failed or ended; the connection was lost; anything was refused | 255 | `cct: <endpoint>: <reason>` |
 | a signal ended the client | 128 + its number | — |

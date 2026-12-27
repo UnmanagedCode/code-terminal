@@ -29,6 +29,8 @@ DETACH_WAIT_S = 0.5
 REPORT_WAIT_S = 0.05
 # How long a detach waits for a server that takes nothing more.
 LEAVE_WAIT_S = 2
+# How often it tries to send: `select` calls a socket writable only once much of its buffer is free.
+SEND_RETRY_S = 0.05
 # Unsent input past which more is dropped, with a bell. The terminal is always read: the detach key may be next.
 OUTBOX_LIMIT_BYTES = 16 * 1024 * 1024
 CHUNK_BYTES = 64 * 1024
@@ -207,7 +209,7 @@ class Socket:
                     yield self.kind, whole
 
     def finish(self):
-        """Delivers what waits to be sent, unless the server stops taking it.
+        """Sends what waits, unless the server stops taking it; returns whether it read everything.
 
         Its answer to a Close proves that it read all before. Without that wait, exiting with output
         unread resets the connection, and the server's side then drops input it has not read yet.
@@ -215,16 +217,19 @@ class Socket:
         self.send(CLOSE, CLOSE_NORMAL)
         until = time.monotonic() + LEAVE_WAIT_S
         try:
-            while time.monotonic() < until and not any(opcode == CLOSE for opcode, _ in self.messages()):
+            while time.monotonic() < until:
+                if any(opcode == CLOSE for opcode, _ in self.messages()):
+                    return True
                 unsent = len(self.outbox)
                 self.flush()
                 if len(self.outbox) < unsent:
                     until = time.monotonic() + LEAVE_WAIT_S
-                ready, _, _ = select.select([self.sock], [self.sock] if self.outbox else [], [], LEAVE_WAIT_S)
+                ready, _, _ = select.select([self.sock], [self.sock] if self.outbox else [], [], SEND_RETRY_S)
                 if ready:
                     self.receive()
         except Failure:
             pass
+        return False
 
 
 C1 = re.compile(rb'\xc2([\x80-\x9f])')
@@ -428,9 +433,13 @@ def is_there(endpoint, shell):
     return any(row['id'] == shell for row in endpoint.request('GET', 'api/sessions', key='sessions'))
 
 
-def dial(endpoint, shell):
+def require(endpoint, shell):
     if not is_there(endpoint, shell):
         raise Failure('no shell %s; cct ls lists them' % shell)
+
+
+def dial(endpoint, shell):
+    require(endpoint, shell)
     return endpoint.websocket('api/sessions/%s/io?cols=%d&rows=%d' % ((quote(shell, safe=''),) + window()))
 
 
@@ -492,8 +501,8 @@ def relay(ws, screen, keyboard, resized, shell):
             ws.send(CLOSE, CLOSE_NORMAL)
         ws.flush()
         if keyboard.detached:
-            ws.finish()
-            return 0, '[detached from %s]' % shell
+            doubt = '' if ws.finish() else ' input typed last may not have arrived'
+            return 0, '[detached from %s]%s' % (shell, doubt)
         ready, _, _ = select.select([ws.sock, resized, 0], [ws.sock] if ws.outbox else [], [], keyboard.timeout())
         if ws.sock in ready:
             ws.receive()
@@ -584,11 +593,14 @@ def run(arguments):
         try:
             ws = dial(endpoint, shell)
         except Failure as e:
-            if is_there(endpoint, shell):
-                raise Failure('%s (opened shell %s)' % (e, shell))
-            raise
+            try:
+                left = is_there(endpoint, shell)
+            except Failure:
+                left = True  # For all we know.
+            raise Failure('%s (opened shell %s)' % (e, shell)) if left else e
         return attach(ws, shell, arguments.detach_key, resized)
     else:
+        require(endpoint, arguments.shell)
         path = 'api/sessions/' + quote(arguments.shell, safe='')
         if arguments.command == 'access':
             endpoint.request('PUT', path + '/access', {'access': arguments.level}, key='access')

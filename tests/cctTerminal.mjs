@@ -124,8 +124,10 @@ export async function cctHarness(opts) {
 // A TCP relay, as `ssh -L` is one.
 export async function startRelay(target, { host = '127.0.0.1', port = 0 } = {}) {
   const sockets = new Set();
+  const pairs = [];
   const server = net.createServer((a) => {
     const b = net.connect(target, '127.0.0.1');
+    pairs.push([a, b]);
     for (const [x, y] of [[a, b], [b, a]]) {
       sockets.add(x);
       x.on('error', () => {});
@@ -134,6 +136,25 @@ export async function startRelay(target, { host = '127.0.0.1', port = 0 } = {}) 
     }
   });
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, host, resolve); });
+  // Passes `rate` bytes a second towards the target until `total` have passed, then all.
+  const slow = (rate, total) => {
+    const start = performance.now();
+    for (const [from, to] of pairs) {
+      let passed = 0;
+      from.unpipe();
+      from.on('readable', () => {}); // Read by hand from now on.
+      const tick = setInterval(() => {
+        // By the clock, not by ticks: those come late on a busy machine.
+        const due = Math.floor((rate * (performance.now() - start)) / 1000) - passed;
+        const data = from.read(Math.min(due, from.readableLength));
+        if (data) { to.write(data); passed += data.length; }
+        if (passed < total && !from.destroyed) return;
+        clearInterval(tick);
+        from.removeAllListeners('readable');
+        from.pipe(to);
+      }, 25);
+    }
+  };
   // Reads nothing more, but keeps the connections open.
   const stall = () => { for (const s of sockets) { s.unpipe(); s.pause(); } };
   const cut = () => { for (const s of sockets) s.destroy(); };
@@ -141,6 +162,7 @@ export async function startRelay(target, { host = '127.0.0.1', port = 0 } = {}) 
     url: `http://${host}:${server.address().port}`,
     cut,
     stall,
+    slow,
     close: () => { cut(); return new Promise((r) => { server.close(r); }); },
   };
 }

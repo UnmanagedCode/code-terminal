@@ -60,7 +60,8 @@ describe('the screen', { concurrency: 4 }, () => {
     const { t, term } = await h.attached({ cols: 90, rows: 20 });
     assert.deepEqual(term.control.at(-1), { type: 'resize', cols: 90, rows: 20 });
     execFileSync('stty', ['-F', t.tty, 'cols', '100', 'rows', '30']);
-    await until(() => term.control.at(-1).cols === 100, 10_000, 'the resize');
+    // `stty` sets one after the other.
+    await until(() => term.control.at(-1).cols === 100 && term.control.at(-1).rows === 30, 10_000, 'the resize');
     assert.deepEqual(term.control.at(-1), { type: 'resize', cols: 100, rows: 30 });
   });
 });
@@ -236,6 +237,38 @@ describe('the detach key', { concurrency: 4 }, () => {
     await until(() => h.typed(term) === paste, 10_000, 'the whole paste');
   });
 
+  // Invariant: a link that is only slow gets all the time it needs, as long as input goes out.
+  test('a paste over a slow link arrives whole, however long it takes', OPTS, async () => {
+    const relay = await h.relay();
+    const { shell, term } = await h.openAsUser();
+    const t = openCct(['attach', '--endpoint', relay.url, shell]);
+    try {
+      await t.shows('\x1b[J');
+      // Slow for longer than LEAVE_WAIT_S after the detach, while most of the paste is unsent. At this rate the
+      // system takes more input about every second, but calls the socket writable only after several.
+      relay.slow(300_000, 1_600_000);
+      const paste = 'pasted text\n'.repeat((8 * MB) / 12);
+      t.type(`${paste}${DETACH}z`);
+      assert.equal((await t.ended(30_000)).code, 0);
+      assert.ok(t.raw.includes(`[detached from ${shell}]\r\n`), t.raw.slice(-300));
+      await until(() => h.typed(term) === paste, 10_000, 'the whole paste');
+    } finally { t.close(); }
+  });
+
+  // Invariant: a detach the server did not confirm says so.
+  test('without an answer to the Close, the message warns about the last input', OPTS, async () => {
+    const relay = await h.relay();
+    const { shell } = await h.openAsUser();
+    const t = openCct(['attach', '--endpoint', relay.url, shell], { constants: { LEAVE_WAIT_S: 0.3 } });
+    try {
+      await t.shows('\x1b[J');
+      relay.stall();
+      t.type(`make\r${DETACH}z`);
+      assert.deepEqual(await t.ended(), { code: 0, sameSettings: true });
+      assert.ok(t.raw.includes(`[detached from ${shell}] input typed last may not have arrived\r\n`), t.raw);
+    } finally { t.close(); }
+  });
+
   // Invariant: no state of the link or the server keeps the user in, and what waits to be sent stays bounded.
   for (const [what, constants] of [['within the limit', {}], ['over the limit, where input is dropped with a bell', { OUTBOX_LIMIT_BYTES: MB }]]) {
     test(`it works on a link that takes nothing, after an 8 MB paste ${what}`, OPTS, async () => {
@@ -247,7 +280,7 @@ describe('the detach key', { concurrency: 4 }, () => {
         relay.stall();
         t.type('x'.repeat(8 * MB) + DETACH);
         assert.deepEqual(await t.ended(20_000), { code: 0, sameSettings: true });
-        assert.ok(t.raw.includes(`[detached from ${shell}]`));
+        assert.ok(t.raw.includes(`[detached from ${shell}] input typed last may not have arrived`));
         assert.equal(t.raw.includes('\x07\x07'), 'OUTBOX_LIMIT_BYTES' in constants);
       } finally { t.close(); }
     });

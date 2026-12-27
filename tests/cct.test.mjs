@@ -101,8 +101,8 @@ test("the backend's and cc's refusals are shown as they are", OPTS, async () => 
   const { shell } = await h.openAsUser();
   for (const [args, text] of [
     [['access', shell, 'nonsense'], 'access must be one of: private, read, type'],
-    [['access', '../sessions', 'read'], 'no such session'],
-    [['close', '00000000'], 'no such session'],
+    [['access', '00000000', 'read'], 'no shell 00000000; cct ls lists them'],
+    [['close', '00000000'], 'no shell 00000000; cct ls lists them'],
   ]) {
     const r = await runCct([args[0], '--endpoint', h.endpoint, ...args.slice(1)]);
     assert.deepEqual([r.code, r.stderr], [255, `cct: ${h.endpoint}: ${text}\n`]);
@@ -115,7 +115,7 @@ test("the backend's and cc's refusals are shown as they are", OPTS, async () => 
   }
 });
 
-// Invariant: open tells of a shell only when the attach failed and left one behind.
+// Invariant: open tells of a shell only when the attach failed and, for all it can know, left one behind.
 for (const [what, listings, named] of [['is still there', [true, true], true], ['is gone by then', [true, false], false], ['was gone at once', [false, false], false]]) {
   test(`open, when the attach fails and the shell ${what}, ${named ? 'names it' : 'does not speak of it'}`, OPTS, async () => {
     const left = [...listings];
@@ -132,6 +132,21 @@ for (const [what, listings, named] of [['is still there', [true, true], true], [
     } finally { t.close(); server.closeAllConnections(); server.close(); }
   });
 }
+test('open, when cc goes away right after opening, gives the first error and the shell', OPTS, async () => {
+  let answers = 0;
+  const server = http.createServer((req, res) => {
+    if (req.method === 'POST') res.end('{"id": "s1"}');
+    else if (answers++ === 0) res.end('{"sessions": [{"id": "s1"}]}'); // Then the attach is refused.
+    else if (req.url.includes('/io?')) { res.statusCode = 502; res.end(); }
+    else req.socket.destroy();
+  });
+  const t = openCct(['open', '--endpoint', await listen(server), 'alpha']);
+  try {
+    assert.equal((await t.ended()).code, 255);
+    assert.match(t.raw, /refused to attach: HTTP\/1\.1 502 [^\r]*\(opened shell s1\)\r\n/);
+    assert.equal(answers, 3);
+  } finally { t.close(); server.closeAllConnections(); server.close(); }
+});
 test('open does not speak of a shell that was closed later', OPTS, async () => {
   const t = h.open(['open', 'alpha']);
   await t.shows('\x1b[J');
