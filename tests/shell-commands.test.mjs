@@ -22,6 +22,48 @@ for (const name of Object.keys(SHELLS)) {
   const one = (exitCode, output) => ['command', null, [[exitCode, output]]];
 
   describe(name, { skip: skipWithout(name), concurrency: 6, timeout: 60_000 }, () => {
+    // Invariant: an observer learns of every command the user ran, with its exit code and output, and of nothing else.
+    it('the user\'s own commands are each reported as finished', async (s) => {
+      const finished = [];
+      s.session.onChange((what, c) => { if (what === 'finished') finished.push([c.exitCode, s.session.output.read(c.from, c.to).text]); });
+      // Types as the user and returns the commands that finished up to the next prompt after `count` of them.
+      const run = async (count, ...typed) => {
+        const from = finished.length;
+        for (const [text, shows] of typed) {
+          const at = s.user(text);
+          if (shows) await s.shows(shows, at);
+        }
+        await until(() => finished.length >= from + count && s.session.output.read(s.session.output.end - 4).text === 'PR> ', 10_000, `${count} commands, got ${JSON.stringify(finished.slice(from))}`);
+        return finished.slice(from);
+      };
+      assert.deepEqual(await run(1, ['echo hi\r']), [[0, 'hi\n']]);
+      assert.deepEqual(await run(1, ['false\r']), [[1, '']]);
+      const [[code, output]] = await run(1, ['ls /no-such-dir\r']);
+      assert.notEqual(code, 0);
+      assert.match(output, /no-such-dir/);
+      assert.equal((await run(1, [`${SLEEPER}\r`, '\non\n'], ['\x03']))[0][0], 130);
+      assert.deepEqual(await run(1, ['for i in 1 2\rdo echo $i\rdone\r']), [[0, '1\n2\n']]);
+      // The inner shell marks nothing, so the whole stay in it is one command.
+      const nested = await run(1, ['PS1="in> " bash --norc\r', 'in> '], ['exit 7\r']);
+      assert.deepEqual(nested.map(([c]) => c), [7]);
+      const asked = await run(1, ['python3 -c \'print(input("ask" + "> "))\'\r', 'ask> '], ['abc\r']);
+      assert.deepEqual(asked, [[0, 'ask> abc\nabc\n']]);
+      assert.deepEqual(await run(1, ['echo a; false; echo b\r']), [[0, 'a\nb\n']]);
+      const ahead = await run(3, ['echo on; sleep .5\r', '\non\n'], ['echo one\r'], ['echo two\r']);
+      // The first command's output holds the echo of what was typed ahead of it.
+      assert.deepEqual(ahead.map(([c]) => c), [0, 0, 0]);
+      assert.match(ahead[0][1], /^on\n/);
+      assert.match(ahead[1][1], /(^|\n)one\n$/);
+      assert.match(ahead[2][1], /(^|\n)two\n$/);
+      const before = finished.length;
+      let at = s.user('\r');
+      await s.prompt(at);
+      at = s.user('\x03');
+      await s.prompt(at);
+      await run(1, ['echo last\r']);
+      assert.equal(finished.length, before + 1, 'neither an empty line nor Ctrl+C at the prompt is a command');
+    });
+
     it('one line gives its exit code and output', async (s) => {
       for (const [line, exitCode, output] of [
         ['true', 0, ''], ['printf abc', 0, 'abc'], ['echo out; (exit 7)', 7, 'out\n'], ['false | true', 0, ''], ['true | (exit 3)', 3, ''],
