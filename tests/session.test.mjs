@@ -389,3 +389,41 @@ test('what a client sends after a takeover replaced it does not reach the shell'
   assert.deepEqual([s.screen().rows, s.userKeys], [10, 0]);
   s.kill();
 });
+
+// Invariant: the observers' hold is one more reason to pause: no resume while any reason remains.
+test('the observer hold combines with the client and mirror reasons', async () => {
+  const upstream = new StubSocket();
+  const session = new Session({ id: 's', ordinal: 1, project: 'p', worktree: null, upstream, cols: 80, rows: 24, log: quietLog });
+  const page = new StubSocket();
+  page.autoFlush = false;
+  session.attach(page, {});
+  await session.flush();
+  const paused = [{ id: 'a', label: 'a', paused: true }];
+  const free = [{ id: 'a', label: 'a', paused: false }];
+  session.setObservers(paused);
+  assert.equal(upstream.paused, true);
+  upstream.emit('message', Buffer.alloc(CLIENT_HIGH_WATER_BYTES, 'x'), true);
+  session.setObservers(free);
+  assert.equal(upstream.paused, true, 'the page is still behind');
+  session.setObservers(paused);
+  await session.flush();
+  page.flush();
+  await session.flush();
+  assert.equal(upstream.paused, true, 'the observer still holds');
+  session.setObservers([]);
+  assert.equal(upstream.paused, false);
+  assert.deepEqual(page.textOut().filter((m) => m.type === 'observers').map((m) => m.observers), [paused, free, paused, []]);
+  session.kill();
+});
+
+// Invariant: a listener removed by a change nested in a round does not run in that round.
+test('a listener removed during a round of changes is not called after', () => {
+  const session = new Session({ id: 's', ordinal: 1, project: 'p', worktree: null, upstream: new StubSocket(), cols: 80, rows: 24, log: quietLog });
+  const calls = [];
+  let remove;
+  session.onChange((what) => { if (what === 'access') session.setObservers([{ id: 'a', label: 'a', paused: false }]); });
+  remove = session.onChange((what) => { calls.push(what); if (what === 'observers') remove(); });
+  session.setAccess('read');
+  assert.deepEqual(calls, ['observers']);
+  session.kill();
+});

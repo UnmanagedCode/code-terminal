@@ -1,0 +1,330 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { FIRST_PROMPT_MS } from '../lib/commandTracker.js';
+import { BUSY_REPORT_MS } from '../lib/observers.js';
+import { LOG_MAX_CHARS } from '../lib/outputLog.js';
+import { QUIET_SETTLED_MS } from '../lib/shellType.js';
+import { PROMPT, readSeen, rig } from './observerRig.mjs';
+
+const lines = (n) => Array.from({ length: n }, (_, i) => `line ${i}\n`).join('');
+const paused = (r, s, id = 'obs') => [r.observers.paused(id, s.session.id), s.upstream.paused];
+
+// Invariant: a finished command is told once, when the session is idle, with its exit code and everything printed since registering.
+test('each finished command wakes the observer once, after its turn', async () => {
+  const r = rig();
+  const s = r.shell('s1', { name: 'dev server' });
+  await s.print('before registering\n');
+  const at = s.end;
+  assert.deepEqual(r.observe(s), { position: at });
+  await s.run('one\n');
+  await s.run('two\n', 1);
+  assert.deepEqual(r.messages(), [], 'held during the turn');
+  await r.idle();
+  const [text, ...more] = r.messages();
+  assert.deepEqual(more, []);
+  assert.ok(text.includes('Shell `s1` (dev server), running: 2 commands finished.'), text);
+  assert.match(text, /Exit code 0, .*\nExit code 1, /);
+  assert.ok(text.includes('one\n') && text.includes('two\n') && !text.includes('before registering'), text);
+  await r.idle();
+  assert.deepEqual(r.messages(), []);
+});
+
+test('a command running at registration is reported when it finishes, with the output since then', async () => {
+  const r = rig();
+  const s = r.shell();
+  await s.print('\x1b]7717;42;C\x07early\n');
+  r.observe(s);
+  await r.idle();
+  await s.print('late\n\x1b]7717;42;E\x07\x1b]7717;42;P;0;0\x07$ ');
+  const [text] = r.messages();
+  assert.match(text, /late/);
+  assert.doesNotMatch(text, /early/);
+});
+
+// Invariant: new output is told after the silence, or once a minute from a program that never falls silent.
+test('output wakes after quietMs of silence, and at the latest after BUSY_REPORT_MS', async () => {
+  const r = rig();
+  const s = r.shell('s1', { marks: false });
+  r.observe(s, { wake: 'output', quietMs: 300 });
+  await r.idle();
+  await s.print('a\n');
+  await r.advance(299);
+  assert.deepEqual(r.messages(), []);
+  await r.advance(1);
+  assert.equal(r.messages().length, 1);
+
+  await s.print('b\n');
+  for (let t = 200; t < BUSY_REPORT_MS; t += 200) {
+    await r.advance(200);
+    await s.print('.');
+  }
+  assert.deepEqual(r.messages(), []);
+  await r.advance(200);
+  assert.equal(r.messages().length, 1);
+});
+
+// Invariant: after a command of its own, the shell's next prompt does not wake; what else came does.
+test("after an own call that ended with a command, the prompt right after it does not wake", async () => {
+  const r = rig();
+  const s = r.shell();
+  r.observe(s, { wake: 'output', quietMs: 100 });
+  const from = s.end;
+  await s.print('\x1b]7717;42;C\x07mine\n');
+  const own = { kind: 'own', mode: undefined, from, position: s.end, reason: 'command', endedAt: r.clock.now() };
+  r.observers.delivered(readSeen(s, own), [[from, s.end]]);
+  await r.advance(QUIET_SETTLED_MS - 1);
+  await s.print(PROMPT);
+  await r.idle();
+  await r.advance(60_000);
+  assert.deepEqual(r.messages(), []);
+  // Later output does, and the prompt is in that message.
+  await r.advance(QUIET_SETTLED_MS);
+  await s.print('job done\n');
+  await r.advance(100);
+  const [text] = r.messages();
+  assert.ok(text.includes(`${PROMPT}job done`), text);
+});
+
+test('output told before the own call still wakes after it', async () => {
+  const r = rig();
+  const s = r.shell();
+  r.observe(s, { wake: 'output', quietMs: 100 });
+  await s.print('the job said this\n');
+  const from = s.end;
+  await s.print('mine\n');
+  r.observers.delivered(readSeen(s, { kind: 'own', from, position: s.end, reason: 'command', endedAt: r.clock.now() }), [[from, s.end]]);
+  await r.idle();
+  await r.advance(100);
+  const [text] = r.messages();
+  assert.match(text, /the job said this/);
+  assert.doesNotMatch(text, /mine/);
+});
+
+// Invariant: what the observer was returned never wakes it again, and what it did not consume stays held.
+test('consume, peek, skip and the screen: what is told and what is consumed', async () => {
+  const cases = [
+    // [name, seen fields, shown ranges from (from, end), told everything, consumed up to]
+    ['consume all', {}, (a, b) => [[a, b]], true, 'end'],
+    ['consume a tail', {}, (a, b) => [[b - 4, b]], true, 'from'],
+    ['consume a head', {}, (a) => [[a, a + 4]], true, 'from+4'],
+    ['peek', { mode: 'peek' }, (a, b) => [[a, b]], true, 'from'],
+    ['full screen uncut', { view: 'screen', fullScreen: true, from: null }, () => [], true, 'end'],
+    ['full screen cut', { view: 'screen', fullScreen: true, from: null, screenCut: true }, () => [], false, 'from'],
+    ['screen without a full-screen program', { view: 'screen', from: null }, () => [], false, 'from'],
+    ['skip', { mode: 'skip', from: null }, () => [], true, 'end'],
+    ['own output, shown in part', { kind: 'own', reason: 'quiet' }, (a, b) => [[b - 4, b]], true, 'from'],
+    ['own screen', { kind: 'own', reason: 'quiet', view: 'screen', fullScreen: true, from: null }, () => [], true, 'end'],
+  ];
+  for (const [name, fields, shown, told, upTo] of cases) {
+    const r = rig();
+    const s = r.shell('s1', { marks: false });
+    r.observe(s, { wake: 'output', quietMs: 100 });
+    const from = s.end;
+    await s.print('0123456789\n');
+    r.observers.delivered(readSeen(s, { from, position: s.end, ...fields }), shown(from, s.end));
+    assert.equal(r.observers.held('obs', 's1').from, { end: s.end, from, 'from+4': from + 4 }[upTo], name);
+    await r.idle();
+    await r.advance(100);
+    assert.equal(r.messages().length, told ? 0 : 1, name);
+  }
+});
+
+test('reading does nothing for a session that does not observe, and never touches another one', async () => {
+  const r = rig();
+  const s = r.shell('s1', { marks: false });
+  r.observe(s);
+  r.observe(s, { id: 'two' });
+  await s.print('abc\n');
+  r.observers.delivered(readSeen(s, { from: 0, position: s.end }), [[0, s.end]]);
+  r.observers.delivered(readSeen(s, { id: 'nobody', from: 0, position: s.end }), [[0, s.end]]);
+  assert.equal(r.observers.held('obs', 's1').from, s.end);
+  assert.equal(r.observers.held('two', 's1').from, 0);
+});
+
+// Invariant: an exit code is told until a message or an own result gave it; reading only the output does not drop it.
+test('a finished command stays due after read_shell, not after an own result or a skip', async () => {
+  for (const [name, seen, told] of [
+    ['read_shell', () => ({ kind: 'read' }), true],
+    ['own result', (command) => ({ kind: 'own', reason: 'command', commands: [command] }), false],
+    ['skip', () => ({ mode: 'skip' }), false],
+  ]) {
+    const r = rig();
+    const s = r.shell();
+    let command;
+    s.session.onChange((what, c) => { if (what === 'finished') command = c; });
+    r.observe(s);
+    const from = s.end;
+    await s.run('out\n');
+    r.observers.delivered(readSeen(s, { from, position: s.end, ...seen(command) }), [[from, s.end]]);
+    await r.idle();
+    const sent = r.messages();
+    assert.equal(sent.length, told ? 1 : 0, name);
+    if (told) assert.match(sent[0], /Exit code 0, [^\n]*\nNo other new output\./);
+  }
+});
+
+// Invariant: the terminal is held exactly while an observer has a full buffer, and released once it consumed all of it.
+test('a full buffer holds the terminal until everything is consumed; consuming in part does not release it', async () => {
+  const r = rig({ maxChars: 100 });
+  const s = r.shell('s1', { marks: false });
+  r.observe(s);
+  await s.print('x'.repeat(99));
+  assert.deepEqual(paused(r, s), [false, false]);
+  await s.print('yz');
+  assert.deepEqual(paused(r, s), [true, true]);
+  r.observers.delivered(readSeen(s, { from: 0, position: 50 }), [[0, 50]]);
+  assert.deepEqual(paused(r, s), [true, true]);
+  r.observers.delivered(readSeen(s, { from: 50, position: s.end }), [[50, s.end]]);
+  assert.deepEqual(paused(r, s), [false, false]);
+});
+
+test('each observer has its own buffer and the slowest holds the terminal', async () => {
+  const r = rig({ maxChars: 100 });
+  const s = r.shell('s1', { marks: false });
+  r.observe(s);
+  r.observe(s, { id: 'two' });
+  await s.print(lines(20));
+  r.observers.delivered(readSeen(s, { from: 0, position: s.end }), [[0, s.end]]);
+  assert.deepEqual(paused(r, s), [false, true]);
+  assert.deepEqual(paused(r, s, 'two'), [true, true]);
+  assert.equal(s.session.output.start, 0, "kept for the slower one");
+  assert.deepEqual(s.session.info.observers, [{ id: 'obs', label: 'obs', paused: false }, { id: 'two', label: 'two', paused: true }]);
+  r.observers.stopObserving('two', 's1');
+  assert.deepEqual(paused(r, s), [false, false]);
+});
+
+test('one session observing two shells gets one message', async () => {
+  const r = rig();
+  const [a, b] = [r.shell('a'), r.shell('b')];
+  r.observe(a);
+  r.observe(b);
+  await a.run('in a\n');
+  await b.run('in b\n');
+  await r.idle();
+  const [text, ...more] = r.messages();
+  assert.deepEqual(more, []);
+  assert.ok(text.includes('in a\n') && text.includes('in b\n'), text);
+});
+
+test('registering again changes the choice, keeping what was told, and never doubles', async () => {
+  const r = rig();
+  const s = r.shell();
+  const at = r.observe(s).position;
+  await s.print('unreported\n');
+  assert.deepEqual(r.observe(s, { wake: 'output', quietMs: 100 }), { position: at }, 'still unreported');
+  assert.equal(s.session.info.observers.length, 1);
+  await r.idle();
+  await r.advance(100);
+  assert.deepEqual(r.messages().map((t) => t.includes('unreported')), [true]);
+  await s.run('cmd\n');
+  r.observe(s);
+  await r.advance(60_000);
+  assert.deepEqual(r.messages(), [], 'commands: those that finished before the change are not reported');
+});
+
+// Invariant: however observing ends, the hold goes and the page loses the observer; the observer is told unless it asked for it or is gone.
+test('every ending releases the terminal and tells what it should', async () => {
+  const endings = [
+    ['own stop', (r, s) => r.observers.stopObserving('obs', s.session.id), null],
+    ['user stop', (r, s) => assert.equal(r.observers.userStop(s.session.id, 'obs'), true), /the user stopped your observing\. Output after position \d+ was not reported\./],
+    ['private', (_r, s) => s.session.setAccess('private'), /is private now, which ended your observing\./],
+    ['exit', (_r, s) => s.exit(3), /has ended: exited \(code 3\)\. Your observing ended with it\./],
+    ['closed pane', (_r, s) => s.kill(), /has ended: ended\..*discarded with the shell/s],
+    ['session ended', (r) => { r.rows = []; return r.hint(); }, null],
+  ];
+  for (const [name, cause, told] of endings) {
+    const r = rig({ maxChars: 100 });
+    const s = r.shell('s1', { marks: false });
+    r.observe(s);
+    await s.print(lines(1000));
+    assert.equal(s.upstream.paused, true, name);
+    await cause(r, s);
+    await r.settle();
+    assert.equal(s.upstream.paused, false, name);
+    assert.deepEqual(s.session.info.observers, [], name);
+    assert.equal(r.observers.observing('obs', 's1'), false, name);
+    r.messages();
+    r.sends.length = r.taken = 0;
+    if (r.rows.length) await r.idle();
+    const sent = r.messages();
+    assert.equal(sent.length, told ? 1 : 0, `${name}: ${sent}`);
+    if (told) assert.match(sent[0], told, name);
+    assert.equal(r.link.opened, false, `${name}: the link closes with nothing left to tell`);
+  }
+});
+
+test('lowering access to read changes nothing, and a user stop of a session that does not observe says so', async () => {
+  const r = rig();
+  const s = r.shell();
+  r.observe(s);
+  s.session.setAccess('read');
+  assert.equal(r.observers.observing('obs', 's1'), true);
+  assert.equal(r.observers.userStop('s1', 'two'), false);
+  assert.equal(r.observers.userStop('nope', 'obs'), false);
+});
+
+// Invariant: an observer of commands is told when the shell turns out unable to report them.
+test('a shell that turns out to report no commands ends observing them', async () => {
+  for (const [name, cause] of [
+    ['its mark', (_r, s) => s.print('\x1b]7717;42;U\x07text')],
+    ['no first prompt', (r) => r.advance(FIRST_PROMPT_MS)],
+  ]) {
+    const r = rig();
+    const s = r.shell('s1', { marks: false });
+    r.observe(s);
+    r.observe(s, { id: 'two', wake: 'output' });
+    await cause(r, s);
+    assert.equal(r.observers.observing('obs', 's1'), false, name);
+    assert.equal(r.observers.observing('two', 's1'), true, name);
+    await r.idle();
+    assert.match(r.messages()[0], /cannot report finished commands, which ended your observing\. wake: "output" works in it\./, name);
+  }
+});
+
+test('a first prompt in time keeps the observer of commands', async () => {
+  const r = rig();
+  const s = r.shell('s1', { marks: false });
+  r.observe(s);
+  await s.print('\x1b]7717;42;P;0;0\x07$ ');
+  await r.advance(FIRST_PROMPT_MS);
+  assert.equal(r.observers.observing('obs', 's1'), true);
+});
+
+// Invariant: observing raises what is kept, and ending it returns a running shell to the default at once; an ended one keeps all.
+test('retention follows observing', async () => {
+  for (const [name, cause, kept] of [
+    ['stop', (r) => r.observers.stopObserving('obs', 's1'), LOG_MAX_CHARS],
+    ['exit', (_r, s) => s.exit(0), 3 * LOG_MAX_CHARS],
+  ]) {
+    const r = rig({ maxChars: 4 * LOG_MAX_CHARS });
+    const s = r.shell('s1', { marks: false });
+    r.observe(s);
+    await s.print('x'.repeat(3 * LOG_MAX_CHARS));
+    assert.equal(s.session.output.start, 0, name);
+    await cause(r, s);
+    assert.equal(s.end - s.session.output.start, kept, name);
+  }
+});
+
+test('the link to cc is open only while something is observed or to be told, and stop says nothing', async () => {
+  const r = rig();
+  assert.equal(r.link.opened, false);
+  const s = r.shell();
+  r.observe(s);
+  assert.equal(r.link.opened, true);
+  r.observers.stop();
+  assert.equal(r.link.opened, false);
+  await s.run('after\n');
+  s.kill();
+  await r.settle();
+  assert.deepEqual(r.messages(), []);
+});
+
+test('a session that ended before registering is found at once', async () => {
+  const r = rig();
+  const s = r.shell();
+  r.rows = [];
+  r.observe(s);
+  await r.settle();
+  assert.equal(r.observers.observing('obs', 's1'), false);
+});
