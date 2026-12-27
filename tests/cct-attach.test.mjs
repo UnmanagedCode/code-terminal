@@ -21,6 +21,37 @@ const typedWhole = (term, text) => until(() => h.typed(term) === text, 10_000, `
 const stateOf = async (id) => (await h.rows()).find((r) => r.id === id)?.state;
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
+// A client attached to a stand-in for cc with one shell `s`, whose upgrades `onUpgrade(req, socket, head)` answers.
+async function attachToStub(onUpgrade, opts) {
+  const server = http.createServer((_req, res) => res.end('{"sessions": [{"id": "s"}]}'));
+  server.on('upgrade', onUpgrade);
+  await new Promise((r) => { server.listen(0, '127.0.0.1', r); });
+  const t = openCct(['attach', '--endpoint', `http://127.0.0.1:${server.address().port}`, 's'], opts);
+  return { t, close: () => { t.close(); server.closeAllConnections(); server.close(); } };
+}
+// The same, where `talk(ws)` is the backend's side of the WebSocket.
+function attachToWs(talk) {
+  const wss = new WebSocketServer({ noServer: true });
+  return attachToStub((req, socket, head) => wss.handleUpgrade(req, socket, head, talk));
+}
+// The same, where the backend answers the client's Close only when `answer(code)` is called; `closing` resolves once it came.
+async function attachToSilent(opts) {
+  let answer;
+  let closing;
+  const came = new Promise((r) => { closing = r; });
+  const s = await attachToStub((_req, socket) => {
+    const hello = JSON.stringify({ type: 'hello', state: { kind: 'running' } });
+    socket.on('error', () => {});
+    socket.write(`HTTP/1.1 101 Switching Protocols\r\n\r\n\x81${String.fromCharCode(hello.length)}${hello}`, 'latin1');
+    let got = Buffer.alloc(0);
+    // Its Close is its last frame: two bytes of header, four of mask and two of code.
+    socket.on('data', (d) => { got = Buffer.concat([got, d]); if (got.length >= 8 && got.at(-8) === 0x88) closing(); });
+    answer = (code) => socket.write(Buffer.from([0x88, 2, code >> 8, code & 0xff]));
+  }, opts);
+  await s.t.shows('\x1b[J');
+  return { ...s, closing: came, answer: (code) => answer(code) };
+}
+
 // The terminal's last lines, as many as `reference` has, show the same cells, with the cursor on the same one.
 async function showsLike(t, output) {
   const reference = newTerminal(t.term.cols, t.term.rows);
@@ -269,6 +300,20 @@ describe('the detach key', { concurrency: 4 }, () => {
     } finally { t.close(); }
   });
 
+  // Invariant: only the server's answer to the client's own Close proves that the input was read.
+  for (const [what, code, warning] of [['the answer to its Close', 1000, ''], ['a Close because another client attached', 4000, ' input typed last may not have arrived'], ['a Close because the shell was closed', 4001, ' input typed last may not have arrived']]) {
+    test(`while detaching, ${what} ${warning ? 'gives the warning' : 'gives none'}`, OPTS, async () => {
+      const { t, closing, answer, close } = await attachToSilent({ constants: { LEAVE_WAIT_S: 30 } });
+      try {
+        t.type(`make\r${DETACH}z`);
+        await closing;
+        answer(code);
+        assert.deepEqual(await t.ended(), { code: 0, sameSettings: true });
+        assert.ok(t.raw.includes(`[detached from s]${warning}\r\n`), t.raw);
+      } finally { close(); }
+    });
+  }
+
   // Invariant: no state of the link or the server keeps the user in, and what waits to be sent stays bounded.
   for (const [what, constants] of [['within the limit', {}], ['over the limit, where input is dropped with a bell', { OUTBOX_LIMIT_BYTES: MB }]]) {
     test(`it works on a link that takes nothing, after an 8 MB paste ${what}`, OPTS, async () => {
@@ -336,15 +381,32 @@ describe('the end', { concurrency: 4 }, () => {
     assert.equal((await t.ended()).code, 137);
   });
 
-  test('attaching to a shell that has ended shows its screen and gives its code', OPTS, async () => {
+  test('attaching to a shell that has ended shows all its output, many reads long, and gives its code', OPTS, async () => {
     const s = await h.openAsUser();
-    const output = 'last words\r\n'.repeat(5000);
-    s.term.ws.send(Buffer.from(output));
+    const lines = 5000;
+    const coloured = Array.from({ length: 12 }, (_, i) => `\x1b[38;2;${i};100;200m words`).join('');
+    s.term.ws.send(Buffer.from(Array.from({ length: lines }, (_, i) => `${i}${coloured}\x1b[m\r\n`).join('')));
     h.exit(s.term, 3);
     await until(async () => (await stateOf(s.shell)).kind === 'exited', 10_000, 'the exit');
     const t = h.open(['attach', s.shell]);
     assert.deepEqual(await t.ended(), { code: 3, sameSettings: true });
-    assert.equal(t.text().match(/last words/g).length, 5000);
+    assert.ok(t.size > MB, `only ${t.size} bytes`);
+    const shown = t.text().split('\n').filter((l) => / words$/.test(l)).map((l) => parseInt(l, 10));
+    assert.deepEqual(shown, Array.from({ length: lines }, (_, i) => i));
+  });
+
+  test('a shell that exits while a client attaches, so that its state comes before the hello, shows its screen', OPTS, async () => {
+    const state = { kind: 'exited', code: 4, signal: null };
+    const { t, close } = await attachToWs(async (ws) => {
+      ws.send(JSON.stringify({ type: 'state', state }));
+      await pause(200); // Time to end too early.
+      ws.send(JSON.stringify({ type: 'hello', state }));
+      ws.send(Buffer.from('the last screen'));
+    });
+    try {
+      assert.deepEqual(await t.ended(), { code: 4, sameSettings: true });
+      assert.match(t.text(), /^the last screen$/m);
+    } finally { close(); }
   });
 
   for (const [what, end, message] of [
@@ -457,19 +519,45 @@ describe('the terminal afterwards', { concurrency: 4 }, () => {
   }
 
   test('after an error nobody foresaw, which is shown', OPTS, async () => {
-    const wss = new WebSocketServer({ noServer: true });
-    const server = http.createServer((_req, res) => res.end('{"sessions": [{"id": "s"}]}'));
-    server.on('upgrade', (req, socket, head) => wss.handleUpgrade(req, socket, head, (ws) => {
+    const { t, close } = await attachToWs((ws) => {
       ws.send(JSON.stringify({ type: 'hello', state: { kind: 'running' } }));
       ws.send(Buffer.from(`${EVERYTHING_ON}on`));
       ws.send('not JSON');
-    }));
-    await new Promise((r) => { server.listen(0, '127.0.0.1', r); });
-    const t = openCct(['attach', '--endpoint', `http://127.0.0.1:${server.address().port}`, 's']);
+    });
     try {
       await restored(t, 1);
       assert.ok(t.raw.lastIndexOf('Traceback') > t.raw.lastIndexOf('\x1b[23;0t'));
-    } finally { t.close(); server.closeAllConnections(); server.close(); }
+    } finally { close(); }
+  });
+
+  // `EVERYTHING_ON` sets one on the alternate screen, which takes it along.
+  test('a scroll region set on the normal screen is gone', OPTS, async () => {
+    const { t, print } = await h.attached();
+    print('\x1b[5;10rset');
+    await t.shows('set');
+    await t.drawn();
+    assert.deepEqual(settingsOf(t.term).scroll, [4, 9]);
+    t.type(DETACH);
+    assert.equal((await t.ended()).code, 0);
+    assert.deepEqual(settingsOf(t.term).scroll, settingsOf(newTerminal()).scroll);
+  });
+
+  test("input the client has not read does not reach the user's own prompt", OPTS, async () => {
+    const unread = (file) => Number(execFileSync('python3', ['-I', '-c', `import fcntl, os, struct, sys, termios
+print(struct.unpack('i', fcntl.ioctl(os.open(sys.argv[1], os.O_RDONLY | os.O_NOCTTY), termios.FIONREAD, bytes(4)))[0])`, file], { encoding: 'utf8' }));
+    // Without -icanon only whole lines would count.
+    const after = `stty -icanon; python3 -I -c 'import select; print("prompt gets", "input" if select.select([0], [], [], 0)[0] else "nothing")'`;
+    const { t, closing, answer, close } = await attachToSilent({ after, constants: { LEAVE_WAIT_S: 30 } });
+    try {
+      t.type(`${DETACH}z`);
+      await closing; // From here on it reads no more.
+      t.type('rm precious\r');
+      await until(() => unread(t.tty) === 12, 10_000, 'the unread input');
+      answer(1000);
+      assert.deepEqual(await t.ended(), { code: 0, sameSettings: true });
+      await t.shows('prompt gets');
+      await t.shows('prompt gets nothing\r\n', 2000);
+    } finally { close(); }
   });
 
   test('a terminal that closes ends the client, not the shell', OPTS, async () => {

@@ -80,6 +80,13 @@ test('the main checkout is the default, and ls shows it as -', OPTS, async () =>
   assert.match((await runCct(['ls', '--endpoint', h.endpoint])).stdout, new RegExp(`^${row.id} +beta +- +running`, 'm'));
 });
 
+test('without a flag and without CCT_ENDPOINT, the default endpoint is asked', OPTS, async () => {
+  const { shell } = await h.openAsUser();
+  const r = await runCct(['ls'], { constants: { DEFAULT_ENDPOINT: h.endpoint } });
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(r.stdout, new RegExp(`^${shell} `, 'm'));
+});
+
 test('--help, alone and of every command, names the default endpoint', OPTS, async () => {
   for (const command of ['ls', 'attach', 'open', 'access', 'close']) {
     assert.match((await runCct([command, '--help'])).stdout, /http:\/\/127\.0\.0\.1:8787/, command);
@@ -223,4 +230,17 @@ test('the request names the endpoint as a browser would', OPTS, async () => {
       assert.deepEqual(seen.pop(), [host, origin, `${pathname.replace(/\/$/, '')}/plugins/code-terminal/api/sessions`]);
     }
   } finally { server.close(); v6.close(); }
+});
+
+test('port 80 is connected to, and left out of the request as a browser does', OPTS, async () => {
+  const seen = [];
+  const server = http.createServer((req, res) => { seen.push([req.headers.host, req.headers.origin]); res.end('{"sessions": []}'); });
+  const to = Number(new URL(await listen(server)).port);
+  try {
+    for (const url of ['http://cc.test', 'http://cc.test:80/']) {
+      const r = await runCct(['ls', '--endpoint', url], { dial: { from: ['cc.test', 80], to } });
+      assert.equal(r.code, 0, r.stderr);
+      assert.deepEqual(seen.pop(), ['cc.test', 'http://cc.test'], url);
+    }
+  } finally { server.close(); }
 });

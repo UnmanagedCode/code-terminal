@@ -218,8 +218,9 @@ class Socket:
         until = time.monotonic() + LEAVE_WAIT_S
         try:
             while time.monotonic() < until:
-                if any(opcode == CLOSE for opcode, _ in self.messages()):
-                    return True
+                for opcode, payload in self.messages():
+                    if opcode == CLOSE:  # Its answer repeats the code; one of its own proves nothing.
+                        return payload[:2] == CLOSE_NORMAL
                 unsent = len(self.outbox)
                 self.flush()
                 if len(self.outbox) < unsent:

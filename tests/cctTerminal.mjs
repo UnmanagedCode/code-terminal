@@ -19,17 +19,25 @@ const envOf = (extra) => ({ PATH: process.env.PATH, TERM: 'xterm-256color', LANG
 export const newTerminal = (cols = 80, rows = 24) => new xtermHeadless.Terminal({ cols, rows, scrollback: 10_000, cursorBlink: true, allowProposedApi: true });
 
 // Starts the client with some of its constants changed, so that no test waits out a deadline or races one.
-const CHANGED = `import json, runpy, sys
-constants, sys.argv = json.loads(sys.argv[1]), sys.argv[2:]
+// `dial`: {from: [host, port], to}: the one address it may connect to, and the local port that is reached instead.
+const CHANGED = `import json, runpy, socket, sys
+constants, dial = json.loads(sys.argv[1])
+sys.argv = sys.argv[2:]
+if dial:
+    connect = socket.create_connection
+    def redirected(address, *rest):
+        assert list(address) == dial['from'], address
+        return connect(('127.0.0.1', dial['to']), *rest)
+    socket.create_connection = redirected
 main = runpy.run_path(sys.argv[0])['main']
 main.__globals__.update(constants)
 sys.exit(main())`;
-const startOf = (client, constants) => [...PYTHON, ...(constants ? ['-c', CHANGED, JSON.stringify(constants)] : []), client];
+const startOf = (client, constants, dial) => [...PYTHON, ...(constants || dial ? ['-c', CHANGED, JSON.stringify([constants ?? {}, dial ?? null])] : []), client];
 
 // Runs the client without a terminal.
-export function runCct(args, { env = {}, client = CLIENT, constants } = {}) {
+export function runCct(args, { env = {}, client = CLIENT, constants, dial } = {}) {
   return new Promise((resolve) => {
-    const [python, ...start] = startOf(client, constants);
+    const [python, ...start] = startOf(client, constants, dial);
     const proc = spawn(python, [...start, ...args], { env: envOf(env), stdio: ['ignore', 'pipe', 'pipe'] });
     const out = { stdout: '', stderr: '' };
     for (const name of ['stdout', 'stderr']) proc[name].on('data', (d) => { out[name] += d; });
@@ -40,10 +48,10 @@ export function runCct(args, { env = {}, client = CLIENT, constants } = {}) {
 // What the user's shell runs: the client between two looks at the terminal's settings.
 const SCRIPT = 'tty; stty -g; sh -c \'echo "pid $$"; exec "$@"\' sh "$@"; echo "status $?"; stty -g';
 
-// Runs the client in a terminal of its own.
-export function openCct(args, { env = {}, constants, cols = 80, rows = 24 } = {}) {
+// Runs the client in a terminal of its own; `after` is a command the user's shell runs next.
+export function openCct(args, { env = {}, constants, after = '', cols = 80, rows = 24 } = {}) {
   const term = newTerminal(cols, rows);
-  const proc = spawn('python3', ['-I', BRIDGE, String(cols), String(rows), 'sh', '-c', SCRIPT, 'sh', ...startOf(CLIENT, constants), ...args], { env: envOf(env), stdio: ['pipe', 'pipe', 'inherit'] });
+  const proc = spawn('python3', ['-I', BRIDGE, String(cols), String(rows), 'sh', '-c', `${SCRIPT}\n${after}`, 'sh', ...startOf(CLIENT, constants), ...args], { env: envOf(env), stdio: ['pipe', 'pipe', 'inherit'] });
   const chunks = [];
   let size = 0;
   let joined = '';
