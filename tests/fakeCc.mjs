@@ -1,5 +1,6 @@
 // A small stand-in for code-conductor: `GET /api/projects` (and a project's worktrees), `GET /api/instances`,
-// `POST /api/exec` and the `GET /api/terminal` WebSocket, scripted per test. Injected through `conductorUrl`.
+// `GET /api/settings/models`, `POST /api/exec`, `POST /mcp/tools/send_prompt` and the `GET /api/terminal` and
+// `/ws` WebSockets, scripted per test. Injected through `conductorUrl`.
 import { execFile } from 'node:child_process';
 import http from 'node:http';
 import net from 'node:net';
@@ -24,6 +25,15 @@ export async function startFakeCc({ projects = [], instances = [], exec, termina
     // Every accepted terminal: {spec, ws, input: Buffer[], control: object[], closed}.
     terminals: [],
     execs: [],
+    // `GET /api/settings/models`.
+    models: { customModels: [], ollamaCloudModels: [] },
+    // Every `send_prompt` body, refused and unanswered ones included.
+    sends: [],
+    // (body) → 'hang', or {status, body}, or a promise of either; default: delivered.
+    send: (body) => ({ status: 200, body: { sessionId: body.sessionId, status: 'turn' } }),
+    // Every open `/ws` socket, and the headers of every `/ws` upgrade.
+    links: new Set(),
+    linkOpens: [],
     // While set, `/plugins/code-terminal/*` goes to the plugin backend on this port, as cc's proxy sends it.
     pluginPort: null,
     // (spec, req) → {refuse: {status, body}} | undefined (accept), or a promise of it.
@@ -32,6 +42,9 @@ export async function startFakeCc({ projects = [], instances = [], exec, termina
     exec: exec ?? runForReal,
   };
   const waiters = [];
+  // Tells every `/ws` client that the session list changed; `drop` cuts them off.
+  fake.hint = () => { for (const ws of fake.links) ws.send(JSON.stringify({ t: 'instances' })); };
+  fake.drop = () => { for (const ws of fake.links) ws.terminate(); };
   const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false });
 
   const server = http.createServer(async (req, res) => {
@@ -46,7 +59,16 @@ export async function startFakeCc({ projects = [], instances = [], exec, termina
       up.on('error', () => send(502, { error: 'plugin upstream error' }));
       return req.pipe(up);
     }
+    if (req.method === 'POST' && req.url === '/mcp/tools/send_prompt') {
+      const chunks = [];
+      for await (const c of req) chunks.push(c);
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      fake.sends.push(body);
+      const r = await fake.send(body);
+      return r === 'hang' ? undefined : send(r.status, r.body);
+    }
     if (fake.refuseAll && req.url !== '/api/exec') return send(fake.refuseAll.status, fake.refuseAll.body);
+    if (req.method === 'GET' && req.url === '/api/settings/models') return send(200, fake.models);
     if (req.method === 'GET' && req.url === '/api/instances') return send(200, fake.instances);
     const wts = /^\/api\/projects\/([^/]+)\/worktrees$/.exec(req.url);
     if (req.method === 'GET' && wts) {
@@ -88,6 +110,13 @@ export async function startFakeCc({ projects = [], instances = [], exec, termina
       return;
     }
     const u = new URL(req.url, 'http://x');
+    if (u.pathname === '/ws') {
+      fake.linkOpens.push({ headers: req.headers });
+      return wss.handleUpgrade(req, socket, head, (ws) => {
+        fake.links.add(ws);
+        ws.on('close', () => fake.links.delete(ws));
+      });
+    }
     const spec = JSON.parse(u.searchParams.get('spec') ?? 'null');
     fake.opens.push({ headers: req.headers, spec });
     const verdict = await fake.terminal(spec, req);
@@ -115,6 +144,7 @@ export async function startFakeCc({ projects = [], instances = [], exec, termina
   fake.nextTerminal = () => new Promise((r) => waiters.push(r));
   fake.close = async () => {
     for (const t of fake.terminals) t.ws.terminate();
+    fake.drop();
     server.closeAllConnections?.();
     await new Promise((r) => server.close(r));
   };
@@ -135,6 +165,6 @@ export function projectRow(name, { system = 'local', remoteId = null, path = `/p
 }
 
 // A live session as cc lists it. `worktree` is a worktree name, or null for the main checkout.
-export function instanceRow(sessionId, project, worktree = null, { mode = 'default', status = 'turn' } = {}) {
-  return { id: `i-${sessionId}`, sessionId, project, mode, status, worktree: worktree === null ? null : { worktreeName: worktree, branch: worktree } };
+export function instanceRow(sessionId, project, worktree = null, { mode = 'default', status = 'turn', backend = 'claude', model = 'opus', ...rest } = {}) {
+  return { id: `i-${sessionId}`, sessionId, project, mode, status, backend, model, rewriteBlocksPrompts: false, ...rest, worktree: worktree === null ? null : { worktreeName: worktree, branch: worktree } };
 }

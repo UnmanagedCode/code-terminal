@@ -112,3 +112,24 @@ test('a failed message makes the session failed with its error', async () => {
     assert.deepEqual(await sessionState(port, id), { kind: 'failed', code: 'ETRANSPORT', error: 'provider died' });
   });
 });
+
+// Invariant: a message carries the plugin's id, and a refusal is told from an outcome that is unknown.
+test('sendAsPlugin: delivered, refused and unknown', async () => {
+  const fake = await startFakeCc();
+  try {
+    const cc = createCcClient(fake.url, { sendTimeoutMs: 100 });
+    await cc.sendAsPlugin('s1', 'hello');
+    assert.deepEqual(fake.sends, [{ sessionId: 's1', text: 'hello', plugin: 'code-terminal' }]);
+    for (const answer of [
+      { status: 200, body: { ok: false, code: 'SESSION_NOT_LIVE', reason: 'gone' } },
+      { status: 200, body: { error: 'it failed', code: 'TOOL_ERROR' } },
+      { status: 404, body: { error: 'no', code: 'TOOL_UNKNOWN' } },
+      { status: 500, body: { error: 'boom', code: 'INTERNAL' } },
+    ]) {
+      fake.send = () => answer;
+      await assert.rejects(cc.sendAsPlugin('s1', 'x'), { code: 'SEND_REFUSED' }, JSON.stringify(answer));
+    }
+    fake.send = () => 'hang';
+    await assert.rejects(cc.sendAsPlugin('s1', 'x'), { code: 'HOST_TIMEOUT' });
+  } finally { await fake.close(); }
+});
