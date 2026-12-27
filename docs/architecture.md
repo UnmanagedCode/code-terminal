@@ -4,6 +4,7 @@
 
 ```
 browser pane ──ws "api/sessions/<id>/io"──▶ cc /plugins/code-terminal/ proxy ──▶ backend (wsGateway → Session)
+cct (a terminal) ──the same socket and REST──▶ cc proxy ──▶ backend
 backend ──ws, no Origin──▶ $CONDUCTOR_URL/api/terminal?spec=…   (a local or provider System)
 backend ──HTTP──▶ $CONDUCTOR_URL/api/projects, /api/projects/:name/location, /api/projects/:name/worktrees, /api/instances, /api/exec
 cc agent ──MCP──▶ cc ──HTTP, no Origin──▶ backend /api/mcp (mcpRoute → tools → Session)
@@ -72,6 +73,27 @@ Programs ask the terminal things (device attributes, cursor position, modes, col
 - **Mirror:** its `onData` replies go upstream while the shell runs. It is created with `cursorBlink: true`, like the page's terminal, so mode reports match.
 - **Colours:** the mirror has no theme. `TerminalColors` handles OSC 4/10/11/12 and their resets, and replies in xterm's format from what programs set, the page's last reported colours (`FALLBACK_COLORS` before any) and xterm's default palette.
 - **The page stays silent** (`frontend/src/terminal/queryReplies.ts`): parser handlers swallow every sequence that asks, so nothing the page sends is filtered. A colour sequence asks when it has a `?` value; one that both sets and asks does not set the colour in the page.
+
+- **`cct` stays silent** by never showing its terminal a query ([Command-line client](#command-line-client)): it cannot tell a terminal to swallow one.
+
+## Command-line client
+
+`client/cct.py`, one file on Python's standard library, read from disk on every download.
+
+| Part | Does |
+|---|---|
+| `Endpoint` | parses the address; makes every connection (`connect`), REST request and WebSocket handshake, with the `Host` and `Origin` the [guard](protocol.md#request-guard) wants |
+| `Socket` | WebSocket frames, non-blocking: masked sends through an outbox, reassembled receives, pong, close |
+| `Screen` | filters the output, and builds what restores the terminal |
+| `Keyboard` | tells keys from terminal reports; the detach key |
+| `attach`, `relay` | raw mode and its undoing; the `select` loop |
+| `run`, `main` | the commands; signals, messages and exit codes |
+
+- **Output filter:** an allowlist (`CSI`, `MODES`, `ESC`, `OSC`, `COLOURS`) of what xterm.js handles, minus what asks something. Terminals answer many queries xterm.js ignores, so a list of queries to drop would never be complete. The allowlist also bounds what a program can leave switched on, so `RESTORE` has to cover it: a mode added to `MODES` needs its reset there.
+- **Cut messages:** the backend cuts at `TERMINAL_WRITE_MAX_BYTES` (`lib/session.js`), also inside a sequence, so `Screen` keeps an unfinished one until the next message.
+- **Restoring:** in `finally`, with the ending signals turned into exceptions, so every end takes the same path. Three things are tracked, because undoing them blindly does harm: the alternate screen, the colours set (a reset would lose the user's palette) and origin mode (a reset moves the cursor).
+- **Input against output:** the terminal is not read while more than `OUTBOX_LIMIT_BYTES` waits to be sent, and no send blocks, so a paste into a program that echoes cannot stall both directions.
+- **Reports:** a read that ends in what may be the start of a report is held for `REPORT_WAIT_S`, then counts as keys.
 
 ## Worktree sweep
 
@@ -176,11 +198,13 @@ $HOME/.local/state/code-terminal/       same shell/ and history/ on any other Sy
 | shell history | `tests/shell-history.test.mjs` | in the backend suite | real bash and zsh over pipes, temp HOME with hostile dotfiles |
 | command completion | `tests/shell-commands.test.mjs`, `tests/shell-hooks.test.mjs` | in the backend suite | real bash and zsh on a pty (`tests/fixtures/ptyBridge.py`, needs `python3`) in the real `Session`; the second compares the screen with the same shell without the integration, under the user's own hooks and options |
 | programs | `tests/programs.test.mjs`, `tests/skill-example.test.mjs` | in the backend suite | the tools (`openTools`, `tests/realShells.mjs`) on a real shell and real `more`, vim and top, each skipped when missing; the second runs the code block of the shipped skill as written |
+| command-line client | `tests/cct.test.mjs`, `tests/cct-attach.test.mjs` | in the backend suite; `TEST_PYTHON=<python>` picks the interpreter | the real `client/cct.py`, in place, through the fake cc's stand-in for cc's proxy (`fake.pluginPort`); `tests/cctTerminal.mjs` runs it on a pty with an `@xterm/headless` terminal that answers what reaches it, and compares `stty -g` before and after |
 | frontend | `frontend/src/**/*.test.ts(x)` | `npm run test:web` | vitest + happy-dom; xterm is mocked in `TerminalPane.test.tsx`; `palette.test.ts` pins cc's tokens |
 | config, boot, migration | `tests/config.test.mjs`, `tests/migrate-legacy-data-dir.test.mjs`, `tests/migrate-layout-shell-ids.test.mjs`, `tests/boot.test.mjs` | in the backend suite | `loadConfig` rules, the boot-time store move and layout rewrite, and `node server.js` exit/listen behaviour in fixture dirs |
 | real cc | `tests/integration/*.test.mjs` | `RUN_REAL_CC=1 npm run test:server` | skipped otherwise; each file boots its own scratch cc |
 | visual | `harness/playwright/scenarios/*.mjs` (`split`, `reload`, `history`, `untrusted-output`, `tabs`, `menu`, `mobile`, `replies`, `agents`, `agents-mobile`) | `node harness/playwright/run.mjs [scenario…]` | needs `CC_PROJECTS_ROOT`; a scenario may export `contextOptions`, merged into `newContext` (`mobile` and `agents-mobile` use a 360×740 touch viewport); fails on any CSP violation, page error or dialog; screenshots in `harness/playwright/out/` |
 
+- **Pty bridge** (`tests/fixtures/ptyBridge.py`): never blocks on input, since a program that echoes stops reading while its output waits.
 - **Real shells** (`tests/realShells.mjs`): bash from PATH; zsh from PATH or from `TEST_ZSH_ROOT`, a directory `sh harness/fetch-zsh.sh <empty dir>` filled (Debian's packages, unpacked, nothing installed). Without a zsh its tests skip; `REQUIRE_ZSH=1` makes that a failure. `TEST_OLD_BASH=<path>` also tests a bash from before 4.4.
 - **Phone test page:** `harness/mobile-input/` (own `vite.config.ts`, output `dist/` ignored) is built and published by hand to try soft-keyboard changes on a device; it is not run in CI. `touchInput.test.ts` drives the real `@xterm/xterm` under happy-dom with fake timers and replays steps of a real SwiftKey capture (`frontend/src/terminal/fixtures/swiftkey-capture-log.txt`, parsed by `parseCaptureLog` in `harness/mobile-input/captureLog.ts`, dispatched by `replayStep` in `frontend/src/test/replay.ts`); the scroll page (`scroll.html`) is checked on the device too (`touchScroll.test.ts` spies on `scrollLines` because happy-dom has no layout); the capture page's report is built by `buildReport` (same file, tested in `captureLog.test.ts`).
 - **Scratch cc** (`harness/scratch-cc.mjs`): `git clone --no-hardlinks` of `$CC_PROJECTS_ROOT/code-conductor`, checked out at `CC_COMMIT` (which must understand every manifest key the plugin uses: cc rejects unknown top-level keys; it must also support typed plugin tools (`mcp.tools` with `outputSchema`) and pass `CONDUCTOR_PLUGIN_DATA_DIR`; the scratch's value is `scratch.dataDir`), `node_modules` symlinked; started by its `scripts/run-isolated.sh` with a free port, its own root and a temp `HOME` in a sanitized environment; this worktree's tracked and unignored files copied into a fresh repo, built, adopted, enabled and started; projects `alpha` and `beta` created. `createWorktree` makes a worktree through cc's MCP `create_worktree`. `startSession` starts a session through `POST /api/instances`, on cc's `tests/fake-claude.mjs` (`CLAUDE_BIN`), never a real CLI; cc starts it in plan mode unless `mode` says otherwise. `useTool` calls a plugin tool through cc as that session. `addProviderProject` registers a System launched with cc's `referenceProvider.ts` (optionally `--no-pty`). Teardown stops the plugin and kills only the cc pid whose `/proc` cwd and environment prove it is the scratch one (or, once cc is gone, the plugin process group whose cwd is the scratch copy). `KEEP_SCRATCH=1` keeps the temp dir.

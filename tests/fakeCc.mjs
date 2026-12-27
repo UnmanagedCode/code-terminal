@@ -2,7 +2,11 @@
 // `POST /api/exec` and the `GET /api/terminal` WebSocket, scripted per test. Injected through `conductorUrl`.
 import { execFile } from 'node:child_process';
 import http from 'node:http';
+import net from 'node:net';
 import { WebSocketServer } from 'ws';
+
+const PLUGIN_PREFIX = '/plugins/code-terminal/';
+const pluginPath = (url) => url.slice(PLUGIN_PREFIX.length - 1);
 
 export async function startFakeCc({ projects = [], instances = [], exec, terminal } = {}) {
   const fake = {
@@ -20,6 +24,8 @@ export async function startFakeCc({ projects = [], instances = [], exec, termina
     // Every accepted terminal: {spec, ws, input: Buffer[], control: object[], closed}.
     terminals: [],
     execs: [],
+    // While set, `/plugins/code-terminal/*` goes to the plugin backend on this port, as cc's proxy sends it.
+    pluginPort: null,
     // (spec, req) → {refuse: {status, body}} | undefined (accept), or a promise of it.
     terminal: terminal ?? (() => undefined),
     // (body) → Promise<{status, body}>; default: run argv for real.
@@ -31,6 +37,15 @@ export async function startFakeCc({ projects = [], instances = [], exec, termina
   const server = http.createServer(async (req, res) => {
     const send = (status, body) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
     fake.requests.push(`${req.method} ${req.url}`);
+    if (req.url.startsWith('/plugins/')) {
+      if (!fake.pluginPort || !req.url.startsWith(PLUGIN_PREFIX)) return send(404, { error: "unknown or disabled plugin 'code-terminal'" });
+      const up = http.request({ host: '127.0.0.1', port: fake.pluginPort, method: req.method, path: pluginPath(req.url), headers: req.headers }, (r) => {
+        res.writeHead(r.statusCode, r.headers);
+        r.pipe(res);
+      });
+      up.on('error', () => send(502, { error: 'plugin upstream error' }));
+      return req.pipe(up);
+    }
     if (fake.refuseAll && req.url !== '/api/exec') return send(fake.refuseAll.status, fake.refuseAll.body);
     if (req.method === 'GET' && req.url === '/api/instances') return send(200, fake.instances);
     const wts = /^\/api\/projects\/([^/]+)\/worktrees$/.exec(req.url);
@@ -60,6 +75,18 @@ export async function startFakeCc({ projects = [], instances = [], exec, termina
 
   server.on('upgrade', async (req, socket, head) => {
     socket.on('error', () => {});
+    if (fake.pluginPort && req.url.startsWith(PLUGIN_PREFIX)) {
+      const up = net.connect(fake.pluginPort, '127.0.0.1', () => {
+        const headers = Array.from({ length: req.rawHeaders.length / 2 }, (_, i) => `${req.rawHeaders[2 * i]}: ${req.rawHeaders[2 * i + 1]}\r\n`);
+        up.write(`${req.method} ${pluginPath(req.url)} HTTP/1.1\r\n${headers.join('')}\r\n`);
+        up.write(head);
+        up.pipe(socket).pipe(up);
+      });
+      up.on('error', () => socket.destroy());
+      up.on('close', () => socket.destroy());
+      socket.on('close', () => up.destroy());
+      return;
+    }
     const u = new URL(req.url, 'http://x');
     const spec = JSON.parse(u.searchParams.get('spec') ?? 'null');
     fake.opens.push({ headers: req.headers, spec });
