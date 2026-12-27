@@ -1,4 +1,5 @@
 node_modules
+client/__pycache__/
 frontend/dist/
 package-lock.json
 .mutation/

@@ -24,4 +24,6 @@ Mutant catalog format: `mutants.schema.md` in the code-mutant plugin. The catalo
 | `backend` | `node-test` | `tests/**/*.test.mjs` |
 | `frontend` | `vitest` | `frontend/src/**/*.test.ts`, `frontend/src/**/*.test.tsx` |
 
+- `client/cct.py` is mutated through the `backend` route: its tests run the file in place.
+- The runner cannot tell a Python syntax error from a kill, as both fail every test. Check each mutant of that file with `python3 -m py_compile client/cct.py`, and give it an `expectPass` test.
 - The baseline needs a clean, committed tree (`.mutation/` is git-ignored).

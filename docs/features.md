@@ -111,6 +111,44 @@ cc agents can open shells and work in them with you, and can use your own shells
 - A shell that is gone gives an alert; tabs, panes and focus stay as they are.
 - On load the page shows "Opening the linked shell…" until the shell is found, and attaches to no other shell before. In an open page the current view stays. Your own tab actions cancel a link still being looked up; the latest link wins.
 
+## From an ordinary terminal
+
+`cct` (`client/cct.py`) shows a shell in the terminal you are in, as `tmux attach` does. It needs Python 3.9 or later on Linux or macOS, and nothing else.
+
+```sh
+curl -fsSo cct http://127.0.0.1:8787/plugins/code-terminal/cct.py && chmod +x cct
+```
+
+| Command | Does |
+|---|---|
+| `cct ls` | lists the shells: id, project, worktree (`-`: the main checkout), state, what agents may do, title |
+| `cct attach <id>` | shows a shell here, with its screen and scrollback |
+| `cct open <project> [<worktree>]` | opens a shell and attaches to it |
+| `cct access <id> <level>` | sets [what agents may do](#the-access-switch): `private`, `read` or `type` |
+| `cct close <id>` | ends a shell, also a running one, without asking |
+
+- **Endpoint:** `--endpoint <url>` on any command, else `CCT_ENDPOINT`, else `DEFAULT_ENDPOINT` (`client/cct.py`), which `--help` shows. It is cc's base address, not the page's; `http` only.
+- **From another machine**, through a tunnel: `ssh -N -L 8787:127.0.0.1:8787 <host>`. Such a tunnel exposes all of cc, which has no login, to everyone who can reach its local end.
+- **Detach key:** `Ctrl+]`, or `--detach-key ctrl-<char>`. The client leaves after `DETACH_WAIT_S`, or at once when another key follows, and the shell goes on. Pressed twice, the key goes to the program once. The client first sends what you typed before it, and waits for the server to confirm that it read everything. When it takes nothing more for `LEAVE_WAIT_S`, or a slow link holds the confirmation back that long, the client leaves without it and adds `input typed last may not have arrived`.
+- **Large pastes:** once `OUTBOX_LIMIT_BYTES` of input waits to be sent, further input is dropped, with a bell, so that the detach key is always read.
+- **One client per shell:** attaching takes the shell from the page or `cct` that shows it, and the page's **Reattach here** takes it back.
+- **Your keys** hold agents back exactly as [in the page](#when-your-line-blocks-agents). In a full-screen program without mouse support most terminals turn the wheel into arrow keys, which count as keys: that can stop an agent's running `steps`.
+- **The terminal** gets its modes, colours, title and settings back when the client ends by itself or by a signal in `ENDING_SIGNALS` (`client/cct.py`); another signal, such as SIGKILL, leaves it as the program had it, and `reset` helps. Tab stops a program changed stay changed. The text that was on it moves into its scrollback at the start.
+- **Not passed on:** anything the page's xterm would not act on, such as clipboard writes, notifications, images and the kitty keyboard protocol, and every query: the backend answers those. Colour queries get the colours the page last reported.
+- A shell opened here is one of your own, Private; the page shows it under [shells no pane shows](#tabs).
+- Do not attach to a shell from inside itself: it prints its own output until you detach.
+
+| The attach ended because | Exit code | Message |
+|---|---|---|
+| the shell exited | its code, or 128 + the signal's number | `[shell <id> exited]` |
+| you detached | 0 | `[detached from <id>]`, and a warning when the last input is not confirmed |
+| another client attached | 0 | `[<id> is now open in another window]` |
+| the shell was closed, failed or ended; the connection was lost; anything was refused | 255 | `cct: <endpoint>: <reason>` |
+| a signal ended the client | 128 + its number | — |
+
+- Wrong usage gives 2, as does `attach` or `open` without a terminal.
+- `Host names this backend's own port`: the endpoint's port happens to be the one the plugin backend listens on. Choose another local port for the tunnel.
+
 ## Links
 
 - URLs in output and OSC 8 hyperlinks follow one policy (`frontend/src/terminal/links.ts`):

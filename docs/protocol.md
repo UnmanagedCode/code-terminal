@@ -18,6 +18,7 @@ The plugin backend's own surface (REST, one WebSocket, and the tool endpoint cc 
 | `Content-Type` is `application/json` (checked on the header, body or not) | `POST`/`PUT`/`DELETE` | 415 |
 
 - Behind cc's `/plugins/code-terminal/` proxy and every code-hub mode, `Host` and `Origin` arrive unchanged, so `Host` names the proxy's port. Only a direct dial, or a page DNS-rebound onto the backend's own port, names the backend's port.
+- A client outside the browser passes by sending the pair a browser would for the address it connects to (`Endpoint`, `client/cct.py`): through a tunnel, that of the tunnel's local end.
 - **What the guard covers:** a cross-site page (its Origin does not match Host), a cross-site form or `no-cors` post (no JSON content type, or no Origin), a direct dial of the backend, and DNS rebinding onto the backend's own port.
 - **What it does not cover:** DNS rebinding onto **cc's** port. A page whose name rebinds to cc's address reaches the plugin through cc's proxy with a matching `Host`/`Origin` pair (`evil.test:<cc-port>` on both), byte-identical to a legitimate visit to cc, and passes. That gap is cc's: cc's own API has no authentication and the same exposure.
 - An upgrade refusal is a raw `403` (or `404`) with the CSP and `nosniff` headers and no body, before any WebSocket handshake.
@@ -84,6 +85,10 @@ All under the plugin root (`/plugins/code-terminal/` inside cc). Bodies are JSON
 | 502 | `HOST_BAD_RESPONSE` | cc's answer was not JSON |
 | cc's or 502 | `SHELL_SETUP_FAILED` | the shell-integration install on the target failed; `error` carries the installer's stderr |
 
+### Command-line client
+
+`GET /cct.py` answers with `client/cct.py`, whole, as `text/x-python`. No guard, like the other static files.
+
 ### Layouts
 
 `tree` is `null` or a node; the shape rules are `validateLayout` (`shared/layout.js`), shared by backend and frontend.
@@ -127,9 +132,11 @@ The manifest's `menuItems` (`Open terminal`, scopes `project` and `worktree`, pa
 - Order: request guard → path match → session lookup (unknown id → raw `404` before the upgrade) → attach.
 - `cols`/`rows` (optional) resize the session on attach when valid.
 - At most one client per session. A new attach sends the previous client `{type: 'detached'}` and closes it with `4000`.
-- The browser socket's largest message is `BROWSER_MAX_PAYLOAD_BYTES` (`lib/wsGateway.js`).
+- A client's largest message is `BROWSER_MAX_PAYLOAD_BYTES` (`lib/wsGateway.js`).
 
-**Backend → browser**
+The client is the page or [`cct`](features.md#from-an-ordinary-terminal); the backend does not tell them apart.
+
+**Backend → client**
 
 | Message | When |
 |---|---|
@@ -140,14 +147,14 @@ The manifest's `menuItems` (`Open terminal`, scopes `project` and `worktree`, pa
 | text `{type: 'userLine', open}` | the user's typing [starts or stops](agent-shells.md#the-user-line-rule) keeping agents out: `open` is a boolean and all it tells. `hello`'s `userLine` is the value at attach |
 | text `{type: 'detached'}` | another client attached |
 
-**Browser → backend**
+**Client → backend**
 
 | Message | Handling |
 |---|---|
 | binary | input bytes; split into messages of at most `UPSTREAM_MAX_MESSAGE_BYTES` before cc; dropped once the session is not running |
 | text `{type: 'resize', cols, rows}` | exactly these keys, integers in `1..PTY_DIM_MAX`; resizes mirror and program |
-| text `{type: 'colors', foreground, background, cursor}` | exactly these keys, each `#rrggbb` or `#rrggbbaa`; the colours the backend reports to programs. The page sends it first on every connect and on every theme change |
-| text `{type: 'key'}` | the user pressed a key or pasted; the bytes follow as binary. Not sent for mouse and focus reports |
+| text `{type: 'colors', foreground, background, cursor}` | exactly these keys, each `#rrggbb` or `#rrggbbaa`; the colours the backend reports to programs. The page sends it first on every connect and on every theme change; `cct` never does |
+| text `{type: 'key'}` | the user pressed a key or pasted; the bytes follow as binary. Not sent for mouse and focus reports. The page goes by the browser event; `cct` by the bytes (`REPORT`, `client/cct.py`), which works because no query reaches its terminal, so no reply can come |
 | any other text | dropped and logged, never forwarded (an invalid resize would make cc kill the program) |
 
 | Close code | Meaning |
@@ -155,7 +162,8 @@ The manifest's `menuItems` (`Open terminal`, scopes `project` and `worktree`, pa
 | `4000` (`CLOSE_DETACHED`) | another client attached |
 | `4001` (`CLOSE_KILLED`) | the session was deleted |
 
-- Nothing is dropped: a client whose unsent output passes `CLIENT_HIGH_WATER_BYTES` pauses cc's terminal until it drains; input backed up toward cc pauses the browser socket.
+- **The end of the output:** the backend answers a client's Close only after everything it had to send. `cct` sends one when the state is no longer `running` and `hello` has come, and draws until the answer.
+- Nothing is dropped: a client whose unsent output passes `CLIENT_HIGH_WATER_BYTES` pauses cc's terminal until it drains; input backed up toward cc pauses the client's socket.
 
 ## Shell marks
 

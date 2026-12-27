@@ -21,6 +21,7 @@ import { createWsGateway } from './lib/wsGateway.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_DIST = path.join(here, 'frontend', 'dist');
+const CLIENT_DIR = path.join(here, 'client');
 // Only these files are served from dist: a letter/digit-led name with one of these extensions, at the root or under assets/.
 const ASSET_RE = /^\/((?:assets\/)?[A-Za-z0-9][A-Za-z0-9_-]*\.(html|js|css|svg|png|ico|webmanifest))$/;
 
@@ -58,6 +59,7 @@ export function createServer({ distDir = DEFAULT_DIST, conductorUrl = null, data
   // Before the page's API: the two refuse each other's callers.
   app.use('/api/mcp', createMcpRoute({ tools: host?.tools ?? null, listenPort, log }));
   app.use('/api', createApi({ host, listenPort, log }));
+  app.get('/cct.py', (_req, res) => res.type('text/x-python').sendFile('cct.py', { root: CLIENT_DIR }));
 
   app.use((req, res, next) => {
     if (req.method !== 'GET' && req.method !== 'HEAD') return next();
