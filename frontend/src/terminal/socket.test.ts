@@ -26,22 +26,24 @@ beforeEach(() => {
   FakeSocket.all = [];
   sessions = [{ id: ID }];
   fetchMock.mockClear();
+  sessionStorage.clear();
+  localStorage.clear();
   vi.useFakeTimers();
   vi.stubGlobal('WebSocket', FakeSocket);
   vi.stubGlobal('fetch', fetchMock);
 });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
-function connect() {
+function connect(id = ID, attach = connectSession) {
   const states: ConnState['kind'][] = [];
   const shells: unknown[] = [];
   const levels: unknown[] = [];
   const lines: boolean[] = [];
-  const conn = connectSession(ID, () => ({ cols: 80, rows: 24 }), {
+  const conn = attach(id, () => ({ cols: 80, rows: 24 }), {
     onHello() {}, onBytes() {}, onState: (s) => states.push(s.kind),
     onShell: (s) => shells.push(s), onAccess: (l) => levels.push(l), onUserLine: (o) => lines.push(o),
   }, () => colors);
-  FakeSocket.all[0].open();
+  FakeSocket.all.at(-1)!.open();
   const hear = (m: unknown) => FakeSocket.all.at(-1)!.onmessage?.({ data: JSON.stringify(m) });
   return { conn, states, shells, levels, lines, hear };
 }
@@ -55,8 +57,9 @@ describe('connectSession', () => {
     expect(['ws:', 'wss:']).toContain(u.protocol);
   });
 
-  test('close 4000 (attached elsewhere) means detached, with no automatic reattach', async () => {
-    const { states } = connect();
+  test.each([false, true])('close 4000 (another connection has the shell) means detached, with no automatic reattach (after hello: %s)', async (heard) => {
+    const { states, hear } = connect();
+    if (heard) hear({ type: 'hello', state: { kind: 'running' }, connection: 'c1' });
     FakeSocket.all[0].drop(4000);
     await vi.advanceTimersByTimeAsync(60_000);
     expect(states.at(-1)).toBe('detached');
@@ -155,5 +158,65 @@ describe('connectSession', () => {
     FakeSocket.all[0].drop(code);
     expect(levels).toEqual(['type']);
     expect(lines).toEqual([true, false]);
+  });
+
+  const named = (socket = FakeSocket.all.at(-1)!) => [socket.url.searchParams.get('connection'), socket.url.searchParams.get('takeover')];
+  const welcome = (connection: string) => ({ type: 'hello', state: { kind: 'running' }, connection });
+
+  // Invariant: a page that never had the shell claims no connection and takes nothing over.
+  test('a first connect sends no connection ID and no takeover', () => {
+    connect();
+    expect(named()).toEqual([null, null]);
+  });
+
+  // Invariant: a reconnect, a remount and a reload name the last connection, and none takes over.
+  test('the ID from hello goes with a reconnect after a drop and with a second connect for the shell', async () => {
+    const { hear, conn } = connect();
+    hear(welcome('c1'));
+    FakeSocket.all[0].drop(1006);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(FakeSocket.all).toHaveLength(2);
+    expect(named()).toEqual(['c1', null]);
+    conn.close();
+    connect();
+    expect(named()).toEqual(['c1', null]);
+  });
+
+  // Invariant: an ID belongs to one shell.
+  test('the ID of one shell is not sent for another', () => {
+    connect().hear(welcome('c1'));
+    connect('other');
+    expect(named()).toEqual([null, null]);
+  });
+
+  // Invariant: the ID belongs to one browser tab.
+  test('a page in a new tab sends no connection ID', () => {
+    connect().hear(welcome('c1'));
+    sessionStorage.clear(); // A new tab starts empty; localStorage is the same.
+    connect();
+    expect(named()).toEqual([null, null]);
+  });
+
+  // Invariant: the ID outlives the page's modules, as a reload discards them.
+  test('the ID from hello is sent after a reload of the page', async () => {
+    connect().hear(welcome('c1'));
+    vi.resetModules();
+    const reloaded = await import('./socket');
+    expect(reloaded.connectSession).not.toBe(connectSession);
+    connect(ID, reloaded.connectSession);
+    expect(named()).toEqual(['c1', null]);
+  });
+
+  // Invariant: only the user's click takes over; no retry repeats it.
+  test('reattach() takes over, and a retry after it drops does not', async () => {
+    const { conn, hear } = connect();
+    hear(welcome('c1'));
+    FakeSocket.all[0].drop(4000);
+    conn.reattach();
+    expect(named()).toEqual(['c1', '1']);
+    FakeSocket.all[1].drop(1006);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(FakeSocket.all).toHaveLength(3);
+    expect(named()).toEqual(['c1', null]);
   });
 });

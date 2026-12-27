@@ -439,9 +439,10 @@ def require(endpoint, shell):
         raise Failure('no shell %s; cct ls lists them' % shell)
 
 
-def dial(endpoint, shell):
+def dial(endpoint, shell, takeover=False):
     require(endpoint, shell)
-    return endpoint.websocket('api/sessions/%s/io?cols=%d&rows=%d' % ((quote(shell, safe=''),) + window()))
+    path = 'api/sessions/%s/io?cols=%d&rows=%d' % ((quote(shell, safe=''),) + window())
+    return endpoint.websocket(path + ('&takeover=1' if takeover else ''))
 
 
 def watch_size():
@@ -562,7 +563,7 @@ def parse_arguments():
                            help='leaves the shell running; press it twice to send it (default: ctrl-])')
     commands = parser.add_subparsers(dest='command', required=True, metavar='COMMAND')
     commands.add_parser('ls', parents=[common], help='list the shells')
-    add = commands.add_parser('attach', parents=[common, attaching], help='show a shell in this terminal')
+    add = commands.add_parser('attach', parents=[common, attaching], help='show a shell in this terminal, taking it from the window that has it')
     add.add_argument('shell')
     add = commands.add_parser('open', parents=[common, attaching], help='open a shell and attach to it')
     add.add_argument('project')
@@ -585,7 +586,7 @@ def run(arguments):
         print_shells(endpoint.request('GET', 'api/sessions', key='sessions'))
     elif arguments.command == 'attach':
         resized = watch_size()
-        return attach(dial(endpoint, arguments.shell), arguments.shell, arguments.detach_key, resized)
+        return attach(dial(endpoint, arguments.shell, takeover=True), arguments.shell, arguments.detach_key, resized)
     elif arguments.command == 'open':
         resized = watch_size()
         cols, rows = window()

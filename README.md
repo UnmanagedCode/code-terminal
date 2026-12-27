@@ -61,7 +61,7 @@ Internals: [docs/architecture.md](docs/architecture.md).
 | `d=$(mktemp -d) && sh harness/fetch-zsh.sh "$d"`, then `TEST_ZSH_ROOT="$d" REQUIRE_ZSH=1 npm run test:server` | also tests a real zsh on a Debian host that has none; installs nothing |
 | `TEST_PYTHON=<python> node --test tests/cct.test.mjs tests/cct-attach.test.mjs` | tests the command-line client on another Python (3.9 is the oldest it supports) |
 | `RUN_REAL_CC=1 npm run test:server` | also runs `tests/integration/` against scratch ccs (needs `CC_PROJECTS_ROOT`) |
-| `node harness/playwright/run.mjs [split\|reload\|history\|untrusted-output\|tabs\|menu\|mobile\|replies\|agents\|agents-mobile]` | visual scenarios against a scratch cc; screenshots in `harness/playwright/out/` |
+| `node harness/playwright/run.mjs [split\|reload\|history\|untrusted-output\|tabs\|menu\|mobile\|replies\|agents\|agents-mobile\|takeover]` | visual scenarios against a scratch cc; screenshots in `harness/playwright/out/` |
 | `node harness/playwright/screenshot.mjs [out.png]` | screenshot of the standalone page |
 | `npx vite build --config harness/mobile-input/vite.config.ts` | builds the phone test page into `harness/mobile-input/dist/` |
 
@@ -85,6 +85,6 @@ All need `CC_PROJECTS_ROOT` exported when run outside a cc-spawned shell.
 - Agents can wait for a command's exit code only in bash 4.4+ and zsh 4.3.17+, and no longer once a re-sourced startup file replaces `PROMPT_COMMAND`: [command completion](docs/agent-shells.md#command-completion).
 - The history guarantees cover bash and zsh only; another login shell gets `HISTFILE` and may ignore it.
 - The 16 standard ANSI colours are xterm's defaults, which can be hard to read on the light theme.
-- One client per shell, a page or `cct`: attaching a second detaches the first.
+- One client per shell, a page or `cct`. A duplicated browser tab takes the shells from the original without asking: [docs/features.md](docs/features.md#session-states).
 - A proxy in front of cc whose public port equals the backend's listen port (e.g. a code-hub LAN relay) is refused by the request guard.
 - DNS rebinding onto **cc's** port is not stopped: such a page reaches the plugin through cc's proxy exactly as a visit to cc does. The gap is inherited from cc, whose API has no authentication either.

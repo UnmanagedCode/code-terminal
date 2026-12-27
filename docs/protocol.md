@@ -131,7 +131,19 @@ The manifest's `menuItems` (`Open terminal`, scopes `project` and `worktree`, pa
 
 - Order: request guard → path match → session lookup (unknown id → raw `404` before the upgrade) → attach.
 - `cols`/`rows` (optional) resize the session on attach when valid.
-- At most one client per session. A new attach sends the previous client `{type: 'detached'}` and closes it with `4000`.
+- `connection=<id>` (optional): the client's last connection ID for this shell, from `hello`.
+- `takeover=1` (optional): take the shell from whoever has it. No other value counts.
+- At most one client per session. Who gets it:
+
+| Connects with | nobody connected | own ID active | another active |
+|---|---|---|---|
+| its last ID | attach | attach | refuse |
+| no ID | attach | — | refuse |
+| takeover | attach | attach | attach |
+
+- **Attach:** the previous client, if any, gets `{type: 'detached'}` and is closed with `4000`.
+- **Refusal:** the upgrade succeeds (`101`), then the backend sends `{type: 'detached'}` and closes with `4000`, without a `hello`. The client that has the shell notices nothing; `cols`/`rows` and whatever the refused client sends are ignored.
+- **Connection ID:** a client that is let in with the current ID and no takeover keeps it; every other attach gets a new one. The backend keeps the ID after its client disconnected.
 - A client's largest message is `BROWSER_MAX_PAYLOAD_BYTES` (`lib/wsGateway.js`).
 
 The client is the page or [`cct`](features.md#from-an-ordinary-terminal); the backend does not tell them apart.
@@ -140,12 +152,12 @@ The client is the page or [`cct`](features.md#from-an-ordinary-terminal); the ba
 
 | Message | When |
 |---|---|
-| text `{type: 'hello', state, title, scrollback, access, openedBy, name, userLine}` | first, on attach; the client resets its terminal |
+| text `{type: 'hello', state, title, scrollback, access, openedBy, name, userLine, connection}` | first, on attach; the client resets its terminal. `connection` is this connection's ID |
 | binary | the serialized screen and scrollback (in chunks), then live output |
 | text `{type: 'state', state}` | the session's state changed (exit, failure, end) |
 | text `{type: 'access', access}` | the shell's access level changed |
 | text `{type: 'userLine', open}` | the user's typing [starts or stops](agent-shells.md#the-user-line-rule) keeping agents out: `open` is a boolean and all it tells. `hello`'s `userLine` is the value at attach |
-| text `{type: 'detached'}` | another client attached |
+| text `{type: 'detached'}` | another connection has the shell: it took it from this one, or this one is refused |
 
 **Client → backend**
 
@@ -159,7 +171,7 @@ The client is the page or [`cct`](features.md#from-an-ordinary-terminal); the ba
 
 | Close code | Meaning |
 |---|---|
-| `4000` (`CLOSE_DETACHED`) | another client attached |
+| `4000` (`CLOSE_DETACHED`) | another connection has the shell; the page shows **Reattach here** and does not retry |
 | `4001` (`CLOSE_KILLED`) | the session was deleted |
 
 - **The end of the output:** the backend answers a client's Close only after everything it had to send. `cct` sends one when the state is no longer `running` and `hello` has come, and draws until the answer.

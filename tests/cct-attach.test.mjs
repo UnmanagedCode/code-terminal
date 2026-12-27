@@ -352,13 +352,19 @@ describe('the detach key', { concurrency: 4 }, () => {
 
 // Ways an attach ends, and what each gives.
 describe('the end', { concurrency: 4 }, () => {
-  test('a client and a page take a shell from each other', OPTS, async () => {
-    const { shell } = await h.openAsUser();
+  // Invariant: `cct attach` takes a shell, and only a takeover takes it from `cct`.
+  test('cct takes a shell from a page, keeps it against one that reconnects, and loses it to a takeover', OPTS, async () => {
+    const { shell, term } = await h.openAsUser();
     const page = await attach(h.plugin.port, shell);
+    const { connection } = await until(() => page.text.find((m) => m.type === 'hello'), 10_000, 'the hello');
     const t = h.open(['attach', shell]);
     await until(() => page.closed === 4000, 10_000, 'the page to be detached');
     await t.shows('\x1b[J');
-    await attach(h.plugin.port, shell);
+    const back = await attach(h.plugin.port, shell, { connection });
+    await until(() => back.closed === 4000, 10_000, 'the page to be refused');
+    term.ws.send(Buffer.from('still here'));
+    await t.shows('still here');
+    await attach(h.plugin.port, shell, { takeover: true });
     assert.deepEqual(await t.ended(), { code: 0, sameSettings: true });
     assert.ok(t.raw.includes(`[${shell} is now open in another window]`));
   });
@@ -495,7 +501,7 @@ describe('the terminal afterwards', { concurrency: 4 }, () => {
   });
   test('after another client took the shell', OPTS, async () => {
     const { t, shell } = await messy();
-    await attach(h.plugin.port, shell);
+    await attach(h.plugin.port, shell, { takeover: true });
     await restored(t, 0);
   });
   test('after a lost connection', OPTS, async () => {

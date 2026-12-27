@@ -72,10 +72,12 @@ test('the replayed scrollback stays bounded at SCROLLBACK_LINES', async () => {
   s.kill();
 });
 
-test('a second attach detaches the first', async () => {
+const idOf = (client) => client.textOut().find((m) => m.type === 'hello').connection;
+
+test('a takeover detaches the client that had the shell', async () => {
   const { s } = newSession();
   const first = await attached(s);
-  const second = await attached(s);
+  const second = await attached(s, { takeover: true });
   assert.ok(first.textOut().some((m) => m.type === 'detached'));
   assert.equal(first.closed, CLOSE_DETACHED);
   assert.equal(CLOSE_DETACHED, 4000);
@@ -278,4 +280,112 @@ test('the attached client hears every state change', async () => {
   upstream.emit('message', Buffer.from(JSON.stringify({ type: 'exit', code: null, signal: 'SIGHUP' })), false);
   upstream.close(1000);
   assert.deepEqual(client.textOut().at(-1), { type: 'state', state: { kind: 'exited', code: null, signal: 'SIGHUP' } });
+});
+
+// Invariant, one case per cell: who gets the shell, by who has it and what the newcomer names (docs/protocol.md → Session I/O).
+for (const [has, sends, letIn] of [
+  ['nobody', 'its last ID', true], ['nobody', 'no ID', true], ['nobody', 'a takeover', true],
+  ['the same ID', 'its last ID', true], ['the same ID', 'a takeover', true],
+  ['another', 'its last ID', false], ['another', 'no ID', false], ['another', 'a takeover', true],
+]) {
+  test(`${has === 'nobody' ? 'with nobody connected' : `with ${has} active`}, ${sends} is ${letIn ? 'let in' : 'refused'}`, async () => {
+    const { s } = newSession();
+    let active = await attached(s);
+    const connection = idOf(active);
+    if (has !== 'the same ID') active.close(1001);
+    if (has === 'another') active = await attached(s);
+    const options = { 'its last ID': { connection }, 'no ID': {}, 'a takeover': { connection, takeover: true } }[sends];
+    const newcomer = new StubSocket();
+    s.attach(newcomer, { cols: 40, rows: 10, ...options });
+    await s.flush();
+    assert.equal(newcomer.textOut().some((m) => m.type === 'hello'), letIn);
+    assert.equal(newcomer.closed, letIn ? null : CLOSE_DETACHED);
+    if (has !== 'nobody') assert.equal(active.closed, letIn ? CLOSE_DETACHED : null);
+    s.kill();
+  });
+}
+
+// Invariant: a refused client changes nothing, neither when refused nor by anything it does afterwards.
+test('a refused client leaves the active one alone and gets only detached and 4000', async () => {
+  const { s, upstream } = newSession({ reportsCommands: true });
+  const active = await attached(s);
+  mark(upstream, 'P;0;0');
+  const toActive = active.sent.length;
+  const toUpstream = upstream.sent.length;
+  const refused = new StubSocket();
+  s.attach(refused, { cols: 100, rows: 30 });
+  refused.emit('message', Buffer.from(JSON.stringify({ type: 'resize', cols: 90, rows: 20 })), false);
+  pressKeys(refused, 'x');
+  refused.emit('error', new Error('broken'));
+  refused.emit('close', 1006);
+  await s.flush();
+  assert.deepEqual(refused.textOut(), [{ type: 'detached' }]);
+  assert.equal(refused.sent.length, 1);
+  assert.equal(refused.closed, CLOSE_DETACHED);
+  assert.equal(active.sent.length, toActive);
+  assert.equal(active.closed, null);
+  assert.equal(upstream.sent.length, toUpstream);
+  assert.deepEqual([s.screen().rows, s.userKeys], [10, 0]);
+  output(upstream, 'still\r\n');
+  assert.ok(active.binaryOut().includes('still'));
+  active.emit('message', Buffer.from('ls'), true);
+  assert.equal(upstream.binaryOut().toString(), 'ls');
+  s.kill();
+});
+
+// Invariant: an ID stays only for a reconnect that names it, so that after a takeover the two clients are told apart.
+test('a reconnect keeps its connection ID; every other attach gets a new one', async () => {
+  const { s } = newSession();
+  const first = await attached(s);
+  const id = idOf(first);
+  first.close(1006);
+  const again = await attached(s, { connection: id });
+  assert.equal(idOf(again), id);
+  const overlapping = await attached(s, { connection: id });
+  assert.equal(idOf(overlapping), id);
+  const taken = await attached(s, { connection: id, takeover: true });
+  assert.notEqual(idOf(taken), id);
+  const stale = new StubSocket();
+  s.attach(stale, { cols: 40, rows: 10, connection: id });
+  assert.equal(stale.closed, CLOSE_DETACHED);
+  assert.equal(taken.closed, null);
+  taken.close(1006);
+  const fresh = await attached(s);
+  assert.notEqual(idOf(fresh), idOf(taken));
+  fresh.close(1006);
+  const outdated = await attached(s, { connection: id });
+  assert.ok(![id, idOf(fresh)].includes(idOf(outdated)));
+  s.kill();
+});
+
+// Invariant: a refusal leaves the connection ID as it was: the refused ID stays refused, and the active client's own still gets in.
+test('a refusal does not change the connection ID', async () => {
+  const { s } = newSession();
+  const first = await attached(s);
+  const outdated = idOf(first);
+  first.close(1006);
+  const active = await attached(s);
+  for (let i = 0; i < 2; i++) {
+    const refused = new StubSocket();
+    s.attach(refused, { cols: 40, rows: 10, connection: outdated });
+    assert.equal(refused.closed, CLOSE_DETACHED);
+  }
+  const back = await attached(s, { connection: idOf(active) });
+  assert.equal(idOf(back), idOf(active));
+  s.kill();
+});
+
+// Invariant: nothing a replaced client sends reaches the shell.
+test('what a client sends after a takeover replaced it does not reach the shell', async () => {
+  const { s, upstream } = newSession({ reportsCommands: true });
+  const replaced = await attached(s);
+  mark(upstream, 'P;0;0');
+  await attached(s, { takeover: true });
+  const toUpstream = upstream.sent.length;
+  pressKeys(replaced, 'x');
+  replaced.emit('message', Buffer.from(JSON.stringify({ type: 'resize', cols: 90, rows: 20 })), false);
+  await s.flush();
+  assert.equal(upstream.sent.length, toUpstream);
+  assert.deepEqual([s.screen().rows, s.userKeys], [10, 0]);
+  s.kill();
 });

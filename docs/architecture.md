@@ -44,7 +44,7 @@ cc is only the byte pipe: the backend owns sessions, scrollback and reattach. A 
 | `shellType.js` | a sequence of typed steps: the silence between them, what stops it, how the last wait ends |
 | `shellShown.js` | what a shell shows, as screen or output: the fields the tools share |
 | `keys.js` | key names → bytes |
-| `wsGateway.js` | the `io` upgrade: guard → lookup → attach |
+| `wsGateway.js` | the `io` upgrade: guard → lookup → attach, with the URL's size, connection ID and takeover |
 
 `shared/layout.js` holds the layout validator and limits, and `shared/terminal.js` the terminal limits (`SCROLLBACK_LINES`, `TITLE_MAX_CHARS`), access levels and fallback colours, and `shared/terminalInput.js` what input bytes mean (Ctrl and cursor keys); the frontend imports the same files.
 
@@ -57,7 +57,7 @@ cc is only the byte pipe: the backend owns sessions, scrollback and reattach. A 
 - **Output log:** the same bytes also go into an `OutputLog`, synchronously, from the shell's start and whatever its access level, so raising the level needs no copying ([positions](agent-shells.md#positions)).
 - **Agent input** goes straight upstream, in the same chunks as the browser's. It never attaches.
 - **Command tracker:** fed synchronously with the marks and new output from the log, the user's key presses, and agents' input. `fullScreen` is true only while the mirror has caught up with the log, so it never describes a program from before the marks.
-- **Attach:** resize (when the attach names a size) → wait until the mirror has parsed everything written so far → send `hello`, the serialized snapshot, then the output that arrived meanwhile, then live output.
+- **Attach:** let in or [refuse](protocol.md#session-io--get-apisessionsidiocolsnrowsn-websocket) → resize (when the attach names a size) → wait until the mirror has parsed everything written so far → send `hello`, the serialized snapshot, then the output that arrived meanwhile, then live output.
   - The snapshot carries text, colours and attributes, the cursor, the alternate screen, and the modes `@xterm/addon-serialize` writes. It does not carry the scroll region, character sets, tab stops, the saved cursor, newline mode, the colour of blank lines below the last text, or a wrap pending above the last text: a program that set one and goes on relying on it can look different in the page until it repaints.
 - **States:** `running` → `exited` (cc's `exit` message) / `failed` (cc's `failed`) / `ended` (upstream closed without a message, e.g. 1006 when cc exits; or the session was killed). A session that ended by itself stays in the registry, replayable, until it is killed; a kill (`DELETE`, closing its checkout, `close_shell`, the worktree sweep) takes it out of the registry at once.
 - **Backpressure:**
@@ -170,7 +170,7 @@ $HOME/.local/state/code-terminal/       same shell/ and history/ on any other Sy
 | `terminal/PaneHeader.tsx` | the header; every variant is in the DOM and container queries in `index.css` choose by the header's own width |
 | `terminal/AccessSwitch.tsx` | the access switch, its menu, and where focus goes after it |
 | `terminal/useHeldLine.ts` | true once the user's typing at the prompt has kept agents out for `HELD_HINT_DELAY_MS` |
-| `terminal/socket.ts` | the attach socket; the shell's origin, access level and whether the user's typing keeps agents out; `sendInput` sends the key message before the bytes; backoff reattach; reports the theme's colours on each connect; asks `GET api/sessions` whether a dropped session still exists |
+| `terminal/socket.ts` | the attach socket; the shell's origin, access level and whether the user's typing keeps agents out; `sendInput` sends the key message before the bytes; backoff reattach; keeps the connection ID per shell in `sessionStorage` and sends it on each connect, with a takeover only on `reattach`; reports the theme's colours on each connect; asks `GET api/sessions` whether a dropped session still exists |
 | `terminal/keyPresses.ts` | `watchKeyPresses`: whether what xterm sends was entered by the user, by the browser event being handled |
 | `terminal/queryReplies.ts` | `silenceQueryReplies`: keeps the page's xterm from answering [terminal queries](#who-answers-terminal-queries) |
 | `terminal/links.ts` | the link policy for web links and OSC 8 |
@@ -203,7 +203,7 @@ $HOME/.local/state/code-terminal/       same shell/ and history/ on any other Sy
 | frontend | `frontend/src/**/*.test.ts(x)` | `npm run test:web` | vitest + happy-dom; xterm is mocked in `TerminalPane.test.tsx`; `palette.test.ts` pins cc's tokens |
 | config, boot, migration | `tests/config.test.mjs`, `tests/migrate-legacy-data-dir.test.mjs`, `tests/migrate-layout-shell-ids.test.mjs`, `tests/boot.test.mjs` | in the backend suite | `loadConfig` rules, the boot-time store move and layout rewrite, and `node server.js` exit/listen behaviour in fixture dirs |
 | real cc | `tests/integration/*.test.mjs` | `RUN_REAL_CC=1 npm run test:server` | skipped otherwise; each file boots its own scratch cc |
-| visual | `harness/playwright/scenarios/*.mjs` (`split`, `reload`, `history`, `untrusted-output`, `tabs`, `menu`, `mobile`, `replies`, `agents`, `agents-mobile`) | `node harness/playwright/run.mjs [scenario…]` | needs `CC_PROJECTS_ROOT`; a scenario may export `contextOptions`, merged into `newContext` (`mobile` and `agents-mobile` use a 360×740 touch viewport); fails on any CSP violation, page error or dialog; screenshots in `harness/playwright/out/` |
+| visual | `harness/playwright/scenarios/*.mjs` (`split`, `reload`, `history`, `untrusted-output`, `tabs`, `menu`, `mobile`, `replies`, `agents`, `agents-mobile`, `takeover`) | `node harness/playwright/run.mjs [scenario…]` | needs `CC_PROJECTS_ROOT`; a scenario may export `contextOptions`, merged into `newContext` (`mobile` and `agents-mobile` use a 360×740 touch viewport); fails on any CSP violation, page error or dialog; screenshots in `harness/playwright/out/` |
 
 - **Pty bridge** (`tests/fixtures/ptyBridge.py`): never blocks on input, since a program that echoes stops reading while its output waits.
 - **Real shells** (`tests/realShells.mjs`): bash from PATH; zsh from PATH or from `TEST_ZSH_ROOT`, a directory `sh harness/fetch-zsh.sh <empty dir>` filled (Debian's packages, unpacked, nothing installed). Without a zsh its tests skip; `REQUIRE_ZSH=1` makes that a failure. `TEST_OLD_BASH=<path>` also tests a bash from before 4.4.
