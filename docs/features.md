@@ -20,7 +20,7 @@
 - **Shortcuts:** Ctrl/⌘+1…8 activate that tab, Ctrl/⌘+9 the last. They work while focus is inside the page, including inside a terminal, and the key never reaches the shell. Not handled while a dialog is open.
 - **Persistence:** the open tabs and the active one are kept per browser (`localStorage`, key `code-terminal:tabs`); layouts and shells live on the backend. The active tab is mirrored into the URL: `?project=<name>` (main checkout) or `?project=<name>&worktree=<name>`. Opening such a URL adds or activates that tab; browser back/forward do the same. Restoring tabs never starts a shell. A click from cc's row menu arrives as `?ccProject=` params and is replaced in place by this route, so a reload or Back never repeats it.
 - **Gone checkout:** when cc's project list no longer has the tab's project or worktree, its tab is struck through and a banner above the layout says so, with **Close tab**. Your shells keep running until the tab is closed; shells agents opened in a deleted worktree close by themselves. New shell, split and Restart show cc's refusal.
-- **Your shells no pane shows** (a layout save was lost, or another browser's older layout overwrote this one): a banner "N shells in this checkout are not in this layout" with **Show**, which gives each a pane beside the focused one. Never automatic: a shell has one client, and adopting it would take it from another browser.
+- **Your shells no pane shows** (a layout save was lost, or another browser's older layout overwrote this one): a banner "N shells in this checkout are not in this layout" with **Show**, which gives each a pane beside the focused one. Never automatic: the layout is the user's. **Show** takes no shell from another window: such a pane shows **Reattach here**.
 
 ## Open from code-conductor
 
@@ -68,13 +68,15 @@
 |---|---|---|
 | (nothing) | running | — |
 | `reconnecting…` | the socket dropped; the backend still has the shell | reattaches by itself |
-| `this shell is open in another window` | another tab attached | **Reattach here** |
+| `this shell is open in another window` | another window or `cct` has the shell: it took it, or had it when this pane attached | **Reattach here** |
 | `exited (code N)` / `exited (signal SIG…)` | the program ended | **Restart** |
 | `failed: <error>` | cc lost the terminal (e.g. its provider died) | **Restart** |
 | `ended` | the shell is gone: cc or the plugin restarted, or the session was killed | **Restart** |
 
 - **Restart** opens a new shell in the same checkout, in the same pane.
 - **Reload** keeps shells: each pane reattaches and replays its screen and scrollback (up to `SCROLLBACK_LINES`, `lib/session.js`), including a full-screen program's alternate screen and modes such as bracketed paste.
+- **One client per shell:** only **Reattach here** and `cct attach` take a shell from whoever has it. A pane that reconnects, a reload, a tab switch and a return to cc's view get back the shell this browser tab had; if another window or `cct` took it meanwhile, the pane shows **Reattach here**, blank until clicked when it is a new one. A banner, a link and **Show** take no shell either.
+- **Second window:** it shows **Reattach here** for a shell the first one has. A duplicated browser tab is the exception: it takes the shells and the original shows the button. Until one of them clicks **Reattach here**, a reload or a tab switch in either takes the shells back.
 
 ## Shells agents use
 
@@ -122,7 +124,7 @@ curl -fsSo cct http://127.0.0.1:8787/plugins/code-terminal/cct.py && chmod +x cc
 | Command | Does |
 |---|---|
 | `cct ls` | lists the shells: id, project, worktree (`-`: the main checkout), state, what agents may do, title |
-| `cct attach <id>` | shows a shell here, with its screen and scrollback |
+| `cct attach <id>` | shows a shell here, with its screen and scrollback, taking it from the window that has it |
 | `cct open <project> [<worktree>]` | opens a shell and attaches to it |
 | `cct access <id> <level>` | sets [what agents may do](#the-access-switch): `private`, `read` or `type` |
 | `cct close <id>` | ends a shell, also a running one, without asking |
@@ -131,7 +133,7 @@ curl -fsSo cct http://127.0.0.1:8787/plugins/code-terminal/cct.py && chmod +x cc
 - **From another machine**, through a tunnel: `ssh -N -L 8787:127.0.0.1:8787 <host>`. Such a tunnel exposes all of cc, which has no login, to everyone who can reach its local end.
 - **Detach key:** `Ctrl+]`, or `--detach-key ctrl-<char>`. The client leaves after `DETACH_WAIT_S`, or at once when another key follows, and the shell goes on. Pressed twice, the key goes to the program once. The client first sends what you typed before it, and waits for the server to confirm that it read everything. When it takes nothing more for `LEAVE_WAIT_S`, or a slow link holds the confirmation back that long, the client leaves without it and adds `input typed last may not have arrived`.
 - **Large pastes:** once `OUTBOX_LIMIT_BYTES` of input waits to be sent, further input is dropped, with a bell, so that the detach key is always read.
-- **One client per shell:** attaching takes the shell from the page or `cct` that shows it, and the page's **Reattach here** takes it back.
+- **One client per shell:** `cct attach` takes the shell from the page or `cct` that shows it, and the page's **Reattach here** takes it back. `cct open` takes none: if a window already has the new shell, it ends as for a shell that another client took.
 - **Your keys** hold agents back exactly as [in the page](#when-your-line-blocks-agents). In a full-screen program without mouse support most terminals turn the wheel into arrow keys, which count as keys: that can stop an agent's running `steps`.
 - **The terminal** gets its modes, colours, title and settings back when the client ends by itself or by a signal in `ENDING_SIGNALS` (`client/cct.py`); another signal, such as SIGKILL, leaves it as the program had it, and `reset` helps. Tab stops a program changed stay changed. The text that was on it moves into its scrollback at the start.
 - **Not passed on:** anything the page's xterm would not act on, such as clipboard writes, notifications, images and the kitty keyboard protocol, and every query: the backend answers those. Colour queries get the colours the page last reported.
@@ -142,7 +144,7 @@ curl -fsSo cct http://127.0.0.1:8787/plugins/code-terminal/cct.py && chmod +x cc
 |---|---|---|
 | the shell exited | its code, or 128 + the signal's number | `[shell <id> exited]` |
 | you detached | 0 | `[detached from <id>]`, and a warning when the last input is not confirmed |
-| another client attached | 0 | `[<id> is now open in another window]` |
+| another client took the shell, or `open` found it taken | 0 | `[<id> is now open in another window]` |
 | the shell was closed, failed or ended; the connection was lost; anything was refused | 255 | `cct: <endpoint>: <reason>` |
 | a signal ended the client | 128 + its number | — |
 

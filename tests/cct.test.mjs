@@ -139,12 +139,14 @@ for (const [what, listings, named] of [['is still there', [true, true], true], [
     } finally { t.close(); server.closeAllConnections(); server.close(); }
   });
 }
+// Also: `open` attaches without a takeover.
 test('open, when cc goes away right after opening, gives the first error and the shell', OPTS, async () => {
   let answers = 0;
+  const attaches = [];
   const server = http.createServer((req, res) => {
     if (req.method === 'POST') res.end('{"id": "s1"}');
     else if (answers++ === 0) res.end('{"sessions": [{"id": "s1"}]}'); // Then the attach is refused.
-    else if (req.url.includes('/io?')) { res.statusCode = 502; res.end(); }
+    else if (req.url.includes('/io?')) { attaches.push(req.url); res.statusCode = 502; res.end(); }
     else req.socket.destroy();
   });
   const t = openCct(['open', '--endpoint', await listen(server), 'alpha']);
@@ -152,6 +154,8 @@ test('open, when cc goes away right after opening, gives the first error and the
     assert.equal((await t.ended()).code, 255);
     assert.match(t.raw, /refused to attach: HTTP\/1\.1 502 [^\r]*\(opened shell s1\)\r\n/);
     assert.equal(answers, 3);
+    assert.equal(attaches.length, 1);
+    assert.ok(!attaches[0].includes('takeover'), attaches[0]);
   } finally { t.close(); server.closeAllConnections(); server.close(); }
 });
 test('open does not speak of a shell that was closed later', OPTS, async () => {

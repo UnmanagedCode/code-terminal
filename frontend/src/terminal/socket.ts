@@ -1,8 +1,11 @@
 // The attach socket of one pane (docs/protocol.md → Session I/O). A dropped
 // socket reattaches with backoff while the backend still has the session; a
-// refused or dropped one whose session is gone means the session ended.
+// refused or dropped one whose session is gone means the session ended. Each
+// connect names the shell's last connection ID, so the backend lets this tab back
+// in; only `reattach` takes a shell that another connection has.
 import { ACCESS_LEVELS, type AccessLevel, type TerminalColors } from '../../../shared/terminal.js';
 import { listSessions, type SessionState, type ShellOrigin } from '../api';
+import { getTabItem, setTabItem } from '../storage';
 
 export type ConnState = SessionState | { kind: 'connecting' } | { kind: 'reconnecting' } | { kind: 'detached' };
 
@@ -30,6 +33,7 @@ export interface Connection {
 }
 
 // The backend's browser-socket close codes (lib/session.js).
+// Another connection has the shell: taken from this one, or never given to it.
 const CLOSE_DETACHED = 4000;
 const CLOSE_KILLED = 4001;
 const RETRY_MIN_MS = 250;
@@ -41,6 +45,7 @@ export function connectSession(id: string, size: () => { cols: number; rows: num
   let delay = RETRY_MIN_MS;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const encoder = new TextEncoder();
+  const connectionKey = `connection:${id}`;
 
   const stillExists = () => listSessions().then((list) => list.some((s) => s.id === id), () => true);
 
@@ -54,9 +59,12 @@ export function connectSession(id: string, size: () => { cols: number; rows: num
     if (ACCESS_LEVELS.includes(level as AccessLevel)) h.onAccess(level as AccessLevel);
   }
 
-  function open() {
+  function open(takeover = false) {
     const { cols, rows } = size();
     const url = new URL(`api/sessions/${encodeURIComponent(id)}/io?cols=${cols}&rows=${rows}`, location.href);
+    const connection = getTabItem(connectionKey);
+    if (connection !== null) url.searchParams.set('connection', connection);
+    if (takeover) url.searchParams.set('takeover', '1');
     url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
     const s = new WebSocket(url);
     s.binaryType = 'arraybuffer';
@@ -67,9 +75,10 @@ export function connectSession(id: string, size: () => { cols: number; rows: num
     };
     s.onmessage = (ev) => {
       if (typeof ev.data !== 'string') return h.onBytes(new Uint8Array(ev.data as ArrayBuffer));
-      let m: { type?: string; state?: SessionState; title?: string; access?: unknown; openedBy?: unknown; name?: unknown; userLine?: unknown; open?: unknown };
+      let m: { type?: string; state?: SessionState; title?: string; access?: unknown; openedBy?: unknown; name?: unknown; userLine?: unknown; open?: unknown; connection?: unknown };
       try { m = JSON.parse(ev.data); } catch { return; }
       if (m.type === 'hello' && m.state) {
+        if (typeof m.connection === 'string') setTabItem(connectionKey, m.connection);
         h.onHello(m.state, typeof m.title === 'string' ? m.title : '');
         h.onShell({ openedBy: m.openedBy === 'agent' ? 'agent' : 'user', name: typeof m.name === 'string' ? m.name : null });
         hearAccess(m.access);
@@ -114,7 +123,7 @@ export function connectSession(id: string, size: () => { cols: number; rows: num
     reattach() {
       if (closed || ws) return;
       h.onState({ kind: 'connecting' });
-      open();
+      open(true);
     },
     close() {
       closed = true;

@@ -185,7 +185,7 @@ export function App() {
   }, [dispatch, place, report]);
 
   // Gives every live session of `c` that no pane shows a pane. Never automatic:
-  // another browser may have the shell attached, and a shell has one client.
+  // the layout is the user's.
   const showHidden = useCallback(async (c: Checkout, ids: string[]) => {
     try { for (const id of ids) await place(c, newPane(id)); } catch (e) { report(e); }
   }, [place, report]);

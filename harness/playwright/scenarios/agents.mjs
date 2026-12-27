@@ -106,6 +106,7 @@ export async function run({ page, context, scratch, shot, issues }) {
     server.onMessage((m) => { if (typeof m !== 'string' || JSON.parse(m).type !== 'access') ws.send(m); });
   });
   await second.goto(page.url());
+  await paneOf(second, shell).getByRole('button', { name: 'Reattach here' }).click();
   await waitRunning(paneOf(second, shell));
   await mine.getByRole('button', { name: 'Reattach here' }).waitFor();
   const inMenu = () => page.evaluate(() => !!document.activeElement.closest('[role="menu"]'));
