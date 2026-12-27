@@ -27,18 +27,19 @@ beforeEach(() => {
   sessions = [{ id: ID }];
   fetchMock.mockClear();
   sessionStorage.clear();
+  localStorage.clear();
   vi.useFakeTimers();
   vi.stubGlobal('WebSocket', FakeSocket);
   vi.stubGlobal('fetch', fetchMock);
 });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
-function connect(id = ID) {
+function connect(id = ID, attach = connectSession) {
   const states: ConnState['kind'][] = [];
   const shells: unknown[] = [];
   const levels: unknown[] = [];
   const lines: boolean[] = [];
-  const conn = connectSession(id, () => ({ cols: 80, rows: 24 }), {
+  const conn = attach(id, () => ({ cols: 80, rows: 24 }), {
     onHello() {}, onBytes() {}, onState: (s) => states.push(s.kind),
     onShell: (s) => shells.push(s), onAccess: (l) => levels.push(l), onUserLine: (o) => lines.push(o),
   }, () => colors);
@@ -186,6 +187,24 @@ describe('connectSession', () => {
     connect().hear(welcome('c1'));
     connect('other');
     expect(named()).toEqual([null, null]);
+  });
+
+  // Invariant: the ID belongs to one browser tab.
+  test('a page in a new tab sends no connection ID', () => {
+    connect().hear(welcome('c1'));
+    sessionStorage.clear(); // A new tab starts empty; localStorage is the same.
+    connect();
+    expect(named()).toEqual([null, null]);
+  });
+
+  // Invariant: the ID outlives the page's modules, as a reload discards them.
+  test('the ID from hello is sent after a reload of the page', async () => {
+    connect().hear(welcome('c1'));
+    vi.resetModules();
+    const reloaded = await import('./socket');
+    expect(reloaded.connectSession).not.toBe(connectSession);
+    connect(ID, reloaded.connectSession);
+    expect(named()).toEqual(['c1', null]);
   });
 
   // Invariant: only the user's click takes over; no retry repeats it.

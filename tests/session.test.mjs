@@ -357,3 +357,35 @@ test('a reconnect keeps its connection ID; every other attach gets a new one', a
   assert.ok(![id, idOf(fresh)].includes(idOf(outdated)));
   s.kill();
 });
+
+// Invariant: a refusal leaves the connection ID as it was: the refused ID stays refused, and the active client's own still gets in.
+test('a refusal does not change the connection ID', async () => {
+  const { s } = newSession();
+  const first = await attached(s);
+  const outdated = idOf(first);
+  first.close(1006);
+  const active = await attached(s);
+  for (let i = 0; i < 2; i++) {
+    const refused = new StubSocket();
+    s.attach(refused, { cols: 40, rows: 10, connection: outdated });
+    assert.equal(refused.closed, CLOSE_DETACHED);
+  }
+  const back = await attached(s, { connection: idOf(active) });
+  assert.equal(idOf(back), idOf(active));
+  s.kill();
+});
+
+// Invariant: nothing a replaced client sends reaches the shell.
+test('what a client sends after a takeover replaced it does not reach the shell', async () => {
+  const { s, upstream } = newSession({ reportsCommands: true });
+  const replaced = await attached(s);
+  mark(upstream, 'P;0;0');
+  await attached(s, { takeover: true });
+  const toUpstream = upstream.sent.length;
+  pressKeys(replaced, 'x');
+  replaced.emit('message', Buffer.from(JSON.stringify({ type: 'resize', cols: 90, rows: 20 })), false);
+  await s.flush();
+  assert.equal(upstream.sent.length, toUpstream);
+  assert.deepEqual([s.screen().rows, s.userKeys], [10, 0]);
+  s.kill();
+});
