@@ -79,6 +79,7 @@ All need `CC_PROJECTS_ROOT` exported when run outside a cc-spawned shell.
 - Browsers that ignore `interactive-widget=resizes-content` (iOS Safari) overlay the soft keyboard instead of resizing the page, so it can cover the extra-keys bar.
 - Agents are held back from typing only while the user types at the shell's own prompt, not inside programs or over SSH: [the user-line rule](docs/agent-shells.md#the-user-line-rule).
 - Access levels are lost, with the shells, when the plugin backend restarts.
+- [Observations](docs/observing.md) are lost when the plugin backend restarts.
 - Access levels guide cooperating agents; they do not stop hostile local code, which can call the tool endpoint as any session or the access route with a forged `Origin`.
 - Shells do not survive a restart of the plugin backend, of cc, or of a remote System's provider: their panes show `ended` with **Restart**.
 - bash runs as an interactive shell that loads the login files itself, not as `bash -l` (a login bash never reads an init file, which per-project history needs).

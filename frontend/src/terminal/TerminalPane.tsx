@@ -329,7 +329,7 @@ export function TerminalPane({ checkout, pane, listed, listedAt, focused, onFocu
           <div className="pane-banners">
             {paused.map((o) => (
               <div key={o.id} className="pane-state pane-state-paused" role="status">
-                <span><strong>Paused:</strong> waiting for <bdi>{o.label}</bdi> to read the output. Keys wait until it resumes.</span>
+                <span><strong>Paused:</strong> waiting for <bdi>{o.label}</bdi> to read the output. Keys may wait until it resumes.</span>
                 <button type="button" className="button button-outline" onClick={() => { focusTerminal(); void stopObserving(o); }}>Stop observing</button>
               </div>
             ))}

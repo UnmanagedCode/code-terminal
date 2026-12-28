@@ -1,0 +1,82 @@
+# Observing a shell
+
+> See also: [agent shells](agent-shells.md) · [features](features.md#who-observes-a-shell) · [protocol](protocol.md#what-the-backend-sends-cc) · [architecture](architecture.md)
+
+A cc session that observes a shell is sent a message when something happens there, so it can end its turn instead of waiting. Observing is the tool `observe_shell` (`lib/tools.js`); the registry is `lib/observers.js`.
+
+- **Needs** the access level `read`, and the caller's [scope](agent-shells.md#scope). One observation per cc session and shell: calling again changes the choice and keeps what was read and told.
+- **Needs a cc** whose `send_prompt` accepts `plugin`. An older cc refuses every message; the backend logs it and retries.
+- Observations live in memory: a plugin restart loses them.
+
+## What is chosen
+
+| `wake` | News is due when | For |
+|---|---|---|
+| `commands` | a command finished at the shell's prompt, whoever typed it | ordinary command lines; needs a shell that [reports commands](agent-shells.md#command-completion) |
+| `output` | new output, then `quietMs` of silence (`QUIET_DEFAULT_MS` when omitted), or `BUSY_REPORT_MS` since the first untold output | SSH, a REPL, a program that keeps running |
+
+- After the observer's own `type_shell` or `wait_shell` ended with `command`, output within `QUIET_SETTLED_MS` is the shell's next prompt and does not wake it. It is in the next message.
+- Echo is output: with `output`, a user who stops halfway through a line can wake the observer.
+
+## Consumed and told
+
+Each observation holds two sets of positions, starting at the end of the output when it registers. `told` stops repeats; `read` frees the buffer. One observer's reads never touch another's.
+
+| Event | `read` gains | `told` gains |
+|---|---|---|
+| News delivered | the ranges shown whole, or the tail shown | everything up to where the news ends |
+| Full-screen screen in a message, uncut | everything up to its position | the same |
+| `read_shell` `consume`, output | what was returned (a text view: the tail shown) | the whole range |
+| `read_shell` `consume`, uncut screen of a full-screen program | everything up to `position` | the same |
+| `read_shell`, screen without a full-screen program | nothing: a screen cannot be mapped to positions | nothing |
+| `read_shell` `peek` | nothing | what `consume` would |
+| `read_shell` `skip` | everything up to `until` or now | the same |
+| Own `type_shell` / `wait_shell` | as `read_shell` `consume` | from where its output starts to `position`, or all up to `position` for a screen |
+| Buffer-full notice | nothing | nothing |
+
+- A tool's answer counts only when cc did not hang up on the call.
+- A finished command's exit code stays news until a message or an own result gave it.
+- What a program does with what it got is not looked at: a `run_code` read counts.
+
+## Messages
+
+Sent with cc's `send_prompt`, marked as the plugin's (`lib/observerPost.js`, texts in `lib/observerMessages.js`).
+
+- **One at a time** per cc session, built when it is sent, holding all that is due for all shells it observes.
+- **When:** while the session is idle. News during a turn comes as one message after it.
+- **The buffer-full notice** is sent alone, once per pause, also during a turn when the session's model takes a message then (cc's `resolveMidTurnSteering`).
+- **Long output:** over `RECENT_MAX_CHARS`, the message holds the last lines (`REPORT_TAIL_CHARS`) and the ranges it left out, which stay unconsumed.
+- **Full-screen program:** the screen, not the output's fragments.
+- **Failed sends:** nothing is consumed or told. It is built and sent again after `RETRY_MS` or at the next change of the session list. A send whose outcome is unknown is repeated too, so one message can arrive twice; its positions show that.
+
+## The pause
+
+While a shell is observed, its output log keeps the last `OBSERVED_MAX_CHARS` characters, and everything from the slowest observer's first unconsumed position, however much that is. Consuming alone discards nothing. When the last observation of a running shell ends, the log is cut back to `LOG_MAX_CHARS` at once; an ended shell keeps its output until its pane is closed.
+
+- An observer whose unconsumed output reaches `OBSERVED_MAX_CHARS` pauses the terminal, until it has consumed all of it or stops observing. Each observer's own buffer decides.
+- **What a pause does:** the backend stops reading cc's terminal. The program stops once the buffers on the way are full.
+- **Keys during a pause** may wait until it resumes: input waits while the program is blocked on output. A program that printed its last output into those buffers and went quiet gets them at once.
+- **The observer's** own `type_shell` and `wait_shell` end with `reason: paused`. Another caller's `quiet` wait can end during the pause, since a paused terminal is silent.
+- The page shows it, with a button that [stops the observing](features.md#who-observes-a-shell).
+
+## How observing ends
+
+| Cause | The observer is told |
+|---|---|
+| `observe_shell` with `stop` | no |
+| the user's **Stop observing** | yes |
+| the shell becomes private | yes; raising the level later does not resume |
+| the shell exits, fails or its pane is closed | yes, with what was not reported |
+| the cc session ended | no |
+| the shell turns out unable to report commands (`wake: commands`) | yes |
+
+- Every ending lifts that observer's hold on the terminal.
+- **A session has ended** when cc lists no row with its id, or a row that is `exited` or `crashed` without `rewriteBlocksPrompts`. A rewind, prune or model switch is not an end.
+- The backend hears of changes over cc's `/ws` (`lib/ccLink.js`), which it holds only while someone observes or an ending is unsent.
+
+## Accepted consequences
+
+- A paused terminal stops the program: a dev server stops answering, an SSH session may time out. A stuck or usage-limited observer causes this until it is stopped.
+- With `wake: commands`, a program that keeps running fills the buffer without waking the observer until the notice.
+- In a full-screen program nothing printed is missed, but that text is fragments, and of the screen only the current one is shown.
+- When the observer is a worker session, every wake is a turn, and its end also wakes its conductor.

@@ -56,7 +56,7 @@ export async function observe({ page, scratch, shot, project, prefix, press = (l
   await start(agents[1]);
   await typeLine(page, pane, FLOOD);
   await until(async () => (await banners(page).count()) === 2, 'both banners', 180000);
-  assert.match(await banners(page).first().innerText(), /^Paused: waiting for .+ to read the output\. Keys wait until it resumes\./);
+  assert.match(await banners(page).first().innerText(), /^Paused: waiting for .+ to read the output\. Keys may wait until it resumes\./);
   assert.match(await observerButton(pane).getAttribute('aria-label'), /, terminal paused$/);
   await headers('paused', 2, true);
   await both('3-paused');

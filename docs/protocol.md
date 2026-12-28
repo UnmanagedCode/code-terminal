@@ -51,10 +51,11 @@ All under the plugin root (`/plugins/code-terminal/` inside cc). Bodies are JSON
 |---|---|---|---|
 | `GET /api/health` | — | `200 {ok: true}` | — |
 | `GET /api/projects` | — | `200 {projects: [{name, path, system, remoteId, workspace, worktrees: [{name, path, branch}], terminal}]}` | cc's refusal passed through |
-| `GET /api/sessions` | — | `200 {sessions: [{id, ordinal, project, worktree, state, title, access, openedBy, name}]}` | — |
+| `GET /api/sessions` | — | `200 {sessions: [{id, ordinal, project, worktree, state, title, access, openedBy, name, observers}]}` | — |
 | `POST /api/sessions` | `{project, worktree, cols, rows}` | `201 {id}` | `400 INVALID_ARGUMENT`; `SHELL_SETUP_FAILED`; cc's terminal refusals with cc's status, code and error |
 | `PUT /api/sessions/:id/access` | `{access}` | `200 {access}` | `400 INVALID_ARGUMENT`; `404 SESSION_UNKNOWN` |
 | `DELETE /api/sessions/:id` | — | `204` | `404 SESSION_UNKNOWN` |
+| `DELETE /api/sessions/:id/observers/:observer` | — | `204` | `404 SESSION_UNKNOWN`; `404 OBSERVER_UNKNOWN` |
 | `GET /api/layouts/:project[?worktree=<name>]` | — | `200 {tree}` (`null` = none saved) | `400 INVALID_ARGUMENT` (unusable name) |
 | `PUT /api/layouts/:project[?worktree=<name>]` | `{tree}` | `204` | `400 INVALID_ARGUMENT`, `400 INVALID_LAYOUT`, `413 LAYOUT_TOO_LARGE` |
 | `DELETE /api/checkouts/:project[?worktree=<name>]` | — | `204` | `400 INVALID_ARGUMENT` |
@@ -73,6 +74,7 @@ All under the plugin root (`/plugins/code-terminal/` inside cc). Bodies are JSON
 
 - `POST /api/sessions` validation: `project` matches cc's project-name rule (`validProjectName`, `lib/shellLaunch.js`); `worktree` is a non-empty string or `null` (main checkout); `cols`/`rows` integers in `1..PTY_DIM_MAX` (`lib/session.js`).
 - `state` is one of `{kind: 'running'}`, `{kind: 'exited', code, signal}`, `{kind: 'failed', code, error}`, `{kind: 'ended'}`.
+- `observers` lists who [observes](observing.md) the shell, `{id, label, paused}`: `id` is the cc `sessionId`, `paused` that the terminal waits for it. The `DELETE` above is the user stopping one.
 - `ordinal` numbers a project's shells 1, 2, … in creation order; a number is not reused while the backend runs.
 - `title` is the program's last OSC 0/2 title, capped at `TITLE_MAX_CHARS` (`shared/terminal.js`); the page clamps titles it reads from the stream the same way.
 - `access` is one of `ACCESS_LEVELS` (`shared/terminal.js`); `openedBy` is `user` or `agent` (always `user` for `POST /api/sessions`); `name` is the name an agent gave the shell it opened, else `null`.
@@ -152,10 +154,11 @@ The client is the page or [`cct`](features.md#from-an-ordinary-terminal); the ba
 
 | Message | When |
 |---|---|
-| text `{type: 'hello', state, title, scrollback, access, openedBy, name, userLine, connection}` | first, on attach; the client resets its terminal. `connection` is this connection's ID |
+| text `{type: 'hello', state, title, scrollback, access, openedBy, name, userLine, connection, observers}` | first, on attach; the client resets its terminal. `connection` is this connection's ID |
 | binary | the serialized screen and scrollback (in chunks), then live output |
 | text `{type: 'state', state}` | the session's state changed (exit, failure, end) |
 | text `{type: 'access', access}` | the shell's access level changed |
+| text `{type: 'observers', observers}` | who observes the shell, or who it waits for, changed; `observers` as in [REST](#rest) |
 | text `{type: 'userLine', open}` | the user's typing [starts or stops](agent-shells.md#the-user-line-rule) keeping agents out: `open` is a boolean and all it tells. `hello`'s `userLine` is the value at attach |
 | text `{type: 'detached'}` | another connection has the shell: it took it from this one, or this one is refused |
 
@@ -207,6 +210,10 @@ The shell integration (`shell/bashrc`, `shell/zsh/.zlogin`) prints private OSC s
 - **Shell setup:** one `POST $CONDUCTOR_URL/api/exec` per `(system, remoteId)`: `{project, argv: ['sh', '-c', <shell/install.sh>, 'sh', <base>, <hash>, <file>, <content>, …], timeoutMs}`. The installer rides argv (no stdin staging) and prints `shell=`, `home=`, `base=` lines.
 - **Placement:** `GET $CONDUCTOR_URL/api/projects/:name/location` before each open (no git work); `GET $CONDUCTOR_URL/api/projects` for the listing.
 - **Tool calls:** `GET $CONDUCTOR_URL/api/instances` on every call, to resolve the caller, with its own deadline (`LOOKUP_TIMEOUT_MS`, `lib/ccClient.js`); `GET $CONDUCTOR_URL/api/projects/:name/worktrees` before an agent opens a shell in a worktree, and in the [worktree sweep](architecture.md#worktree-sweep).
+- **[Observing](observing.md)**, only then:
+  - `GET $CONDUCTOR_URL/ws` (WebSocket, no `Origin`): on each `{t: 'instances'}` and each connect the backend refetches `GET api/instances`.
+  - `POST $CONDUCTOR_URL/mcp/tools/send_prompt` with `{sessionId, text, plugin}`, `plugin` being the plugin's id. A refusal comes as `200` with a `code`, or an HTTP error status.
+  - `GET $CONDUCTOR_URL/api/settings/models`, for whether a session's model takes a message during a turn.
 - cc's terminal closing with **1006** and no message (cc exited) → `ended`; `exit` → `exited`; `failed` → `failed`.
 
 ## CSP

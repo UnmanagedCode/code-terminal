@@ -138,7 +138,7 @@ test('type_shell and wait_shell return paused to the observer whose buffer is fu
   const typed = await h.use('main', 'type_shell', { shell, steps: [{ text: 'a' }, { text: 'b' }] });
   assert.deepEqual([typed.sent, typed.unsent, typed.reason, typed.held, h.typed(s.term)], [1, 1, 'paused', { from: 0, to: 200 }, 'a']);
   const one = (await textOf(h, 'main', 'type_shell', { shell, text: 'c' })).text;
-  assert.match(one, /What you typed reaches the program when it resumes\./);
+  assert.match(one, /What you typed may not reach the program until it resumes\./);
 }));
 
 // Invariant: an own call that returned a command's exit code leaves nothing of it to report.
