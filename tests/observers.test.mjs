@@ -173,36 +173,42 @@ test('a full-screen program that died does not hide what follows it', async () =
 });
 
 // Invariant: a message about finished commands names all it marks as told, also with a full-screen program showing
-// by the time it is built: what came after the command stays untold and is named later.
+// by the time it is built: what came after the command stays untold and is named later. A command that was itself
+// full-screen ends where its screen did, and what it drew is named like any other output.
 test('finished commands are told as such while a later full-screen program shows', async () => {
-  const r = rig();
-  const s = r.shell();
-  const commands = [];
-  s.session.onChange((what, c) => { if (what === 'finished') commands.push(c); });
-  const from = s.end;
-  r.observe(s);
-  await s.run('one\n');
-  await s.print('\x1b]7717;42;C\x07\x1b[?1049heditor');
-  assert.equal(s.session.output.screenShows, true);
-  await r.idle();
-  const [first, ...more] = r.messages();
-  assert.deepEqual(more, []);
-  assert.match(first, /: 1 command finished\.\nExit code 0, [^\n]*\nAll new output: positions \d+ to \d+\./);
-  assert.doesNotMatch(first, /full-screen program has new output/);
-  const [{ to }] = commands;
-  assert.deepEqual(namedRanges('s1', first), [[from, to]]);
+  for (const [name, output, fullScreen] of [['a plain command', 'one\n', false], ['a full-screen command', '\x1b[?1049hvim\x1b[?1049l', true]]) {
+    const r = rig();
+    const s = r.shell();
+    const commands = [];
+    s.session.onChange((what, c) => { if (what === 'finished') commands.push(c); });
+    const from = s.end;
+    r.observe(s);
+    await s.run(output);
+    await s.print('\x1b]7717;42;C\x07\x1b[?1049heditor');
+    assert.equal(s.session.output.screenShows, true, name);
+    const [{ to }] = commands;
+    assert.equal(s.session.output.screenFrom(to) < to, fullScreen, `${name}: the command ends where its screen did`);
+    await r.idle();
+    const [first, ...more] = r.messages();
+    assert.deepEqual(more, [], name);
+    assert.match(first, /: 1 command finished\.\nExit code 0, [^\n]*\nAll new output: positions \d+ to \d+\./, name);
+    assert.doesNotMatch(first, /full-screen program has new output/, name);
+    assert.deepEqual(namedRanges('s1', first), [[from, to]], name);
+    assert.equal(first.endsWith('reads as fragments.'), fullScreen, name);
+    if (fullScreen) assert.match(newOutput(s, first), /vim/);
 
-  await s.print(`\x1b[?1049l\x1b]7717;42;E\x07\x1b]7717;42;P;0;0\x07${PROMPT}`);
-  const [second] = r.messages();
-  const end = commands[1].to;
-  assert.deepEqual(namedRanges('s1', second), [[to, end]]);
-  assert.match(newOutput(s, second), /editor/);
+    await s.print(`\x1b[?1049l\x1b]7717;42;E\x07\x1b]7717;42;P;0;0\x07${PROMPT}`);
+    const [second] = r.messages();
+    const end = commands[1].to;
+    assert.deepEqual(namedRanges('s1', second), [[to, end]], name);
+    assert.match(newOutput(s, second), /editor/, name);
 
-  await r.turn();
-  for (const [a, b] of [first, second].flatMap((m) => namedRanges('s1', m))) {
-    await r.observers.delivered(readSeen(s, { from: a, position: b }), [[a, b]]);
+    await r.turn();
+    for (const [a, b] of [first, second].flatMap((m) => namedRanges('s1', m))) {
+      await r.observers.delivered(readSeen(s, { from: a, position: b }), [[a, b]]);
+    }
+    assert.equal(r.observers.held('obs', 's1').from, end, name);
   }
-  assert.equal(r.observers.held('obs', 's1').from, end);
 });
 
 // Invariant: what an own call typed, and what it printed, wakes its caller no more, also before a full-screen switch;
