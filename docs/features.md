@@ -1,6 +1,6 @@
 # Features
 
-> See also: [README](../README.md) · [protocol](protocol.md) · [architecture](architecture.md) · [agent shells](agent-shells.md)
+> See also: [README](../README.md) · [observing](observing.md) · [protocol](protocol.md) · [architecture](architecture.md) · [agent shells](agent-shells.md)
 
 ## Layout of the page
 
@@ -58,7 +58,7 @@
 
 - Header: the program's title (as text) or else the tab's label, after the [mark and name](#shells-agents-opened) of a shell an agent opened; the [access switch](#the-access-switch); and three buttons: **Split side by side**, **Split stacked**, **Close shell**.
 - A split opens a new shell in the tab's checkout. **Close** kills the shell (after asking, when it runs and an agent opened it); its sibling takes the space and focus moves there.
-- A narrow header shortens the name first, then drops words and at last the split buttons; the mark, the switch and **Close shell** always stay. Its height never changes, so nothing in it resizes the program.
+- A narrow header shortens the name first, then drops words and at last the split buttons (sooner in an observed shell); the [observers' button](#who-observes-a-shell), the switch and **Close shell** always stay, and so does the mark except in the very narrowest observed header. With both the observers' button and the [hint](#the-access-switch) that agents cannot type, long labels give way at wider headers and the hint goes earlier. Its height never changes, so nothing in it resizes the program.
 - Dividers drag with the pointer, or move with the arrow keys when focused; ratios are clamped so no pane vanishes.
 - The terminal's size follows the pane: every resize reaches the program (`stty size` matches the pane).
 
@@ -106,6 +106,14 @@ cc agents can open shells and work in them with you, and can use your own shells
 
 - Once you press a key at the shell's prompt, agents cannot type until you press Enter or Ctrl+C, also when you erased the line. Inside a program nothing holds them back: choose Agents can read there. At Agents can type, once this has lasted `HELD_HINT_DELAY_MS` (`frontend/src/terminal/useHeldLine.ts`), the header says **Agents can't type yet: press Enter or Ctrl+C**. Ordinary typing does not bring it up.
 - In a header too narrow for the text, a pause badge sits on the switch and the text is at the top of its menu.
+
+### Who observes a shell
+
+An agent can ask to be [told what happens in a shell](observing.md).
+
+- While one does, the pane's header has a button with a bell: **Observed by** and the session's name, or how many observe; a narrow header shows the number only. Its menu lists them, each with **Stop observing**, which ends that agent's observing at once; the agent is told.
+- When an agent falls far behind a flood of output, the terminal pauses for it: a pause badge sits on the button, and a banner under the terminal reads **Paused: waiting for … to read the output.** A program that keeps printing stops; Ctrl+C and other keys still reach it, and **Stop observing** resumes it. In a pane too small for the banners, they scroll within it.
+- The terminal goes on by itself once the agent has read the output.
 
 ### Links to a shell
 

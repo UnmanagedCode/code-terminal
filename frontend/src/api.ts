@@ -21,9 +21,11 @@ export type SessionState =
   | { kind: 'ended' };
 // Who opened a shell; `name` is what an agent called the one it opened, else null.
 export type ShellOrigin = { openedBy: 'user' | 'agent'; name: string | null };
+// A cc session that observes a shell; `paused`: the terminal waits for it.
+export type Observer = { id: string; label: string; paused: boolean };
 // `ordinal`: the shell's number within its project (1, 2, …), never reused.
 export type SessionInfo = ShellOrigin & {
-  id: string; ordinal: number; project: string; worktree: string | null; state: SessionState; title: string; access: AccessLevel;
+  id: string; ordinal: number; project: string; worktree: string | null; state: SessionState; title: string; access: AccessLevel; observers: Observer[];
 };
 
 export class ApiError extends Error {
@@ -57,6 +59,9 @@ export const killSession = (id: string) => call<null>('DELETE', `api/sessions/${
 // Resolves once the backend confirmed the level.
 export const putAccess = (id: string, access: AccessLevel, signal: AbortSignal) =>
   call<unknown>('PUT', `api/sessions/${encodeURIComponent(id)}/access`, { access }, { signal });
+// Ends one session's observing of a shell.
+export const stopObserver = (id: string, observer: string, signal: AbortSignal) =>
+  call<null>('DELETE', `api/sessions/${encodeURIComponent(id)}/observers/${encodeURIComponent(observer)}`, undefined, { signal });
 // Whether a request failed without an answer: it may still have taken effect.
 export const isUnanswered = (e: unknown): boolean => e instanceof TypeError || isTimeout(e);
 // Whether a request failed because its `AbortSignal.timeout` passed.

@@ -1,6 +1,6 @@
 # Agent shells
 
-> See also: [README](../README.md) · [features](features.md) · [protocol](protocol.md) · [architecture](architecture.md)
+> See also: [README](../README.md) · [observing](observing.md) · [features](features.md) · [protocol](protocol.md) · [architecture](architecture.md)
 
 cc agents reach the plugin's shells through typed MCP tools, so an agent and the user can work in the **same** shell: logins and sudo, dev servers, SSH, REPLs. The user decides per shell what agents may see and type. Ordinary commands stay on the agent's own Bash.
 
@@ -15,7 +15,7 @@ Each shell has one level (`ACCESS_LEVELS`, `shared/terminal.js`), least first:
 | Level | Agents may |
 |---|---|
 | `private` | see that the shell exists: id, number, checkout, link |
-| `read` | also read it and wait on it |
+| `read` | also read it, wait on it and observe it |
 | `type` | also type into it, and close it when an agent opened it |
 
 - **Start:** a shell the user opens (**Restart** included) is `private`; one an agent opens is `type`.
@@ -28,7 +28,7 @@ Each shell has one level (`ACCESS_LEVELS`, `shared/terminal.js`), least first:
 - **Caller:** the live cc session (`status` neither `exited` nor `crashed`) whose `sessionId` equals the call's `caller.sessionId`, looked up in cc on **every** call. No such session, or a failed lookup, refuses the call. `caller.project` is ignored.
 - **A conductor** (a session of project `.conduct`) covers every shell. **Any other session** covers the shells of exactly its own checkout: same project and same worktree, where the main checkout is a checkout of its own.
 - Scope is not access: a conductor is stopped by `private` like everyone else.
-- **Plan mode** (the session's current `mode`) allows `list_shells`, `read_shell` and `wait_shell`.
+- **Plan mode** (the session's current `mode`) allows `list_shells`, `read_shell`, `wait_shell` and `observe_shell`.
 - **Order of checks:** caller → plan mode → shell exists and is in scope → access → opened by an agent (close) → running (type) → user line (type).
 - **Before those:** an unknown tool is refused before the caller is looked up. Arguments of the wrong shape (not an object, an unknown name, a missing `shell`, anything unusable in what `type_shell` is to type, its `quietMs` and `timeoutMs` included) are refused after plan mode and before the shell is looked at, so they are reported for a shell out of reach too. Other ranges, positions and what `wait_shell` waits for are checked after access.
 
@@ -40,9 +40,10 @@ Declared in `conductor.plugin.json` (descriptions, input and output schemas), im
 |---|---|---|---|
 | `list_shells` | — | — | yes |
 | `open_shell` | `name`; a conductor also `project` and, for a worktree, `worktree` | — | no |
-| `read_shell` | `shell`; `lines` of scrollback above the screen, **or** `since` | `read` | yes |
+| `read_shell` | `shell`; `lines` of scrollback above the screen, **or** `since`; `until`, `mode` | `read` | yes |
 | `type_shell` | `shell`; `text`, `keys` or both (text goes first) and `quietMs`, **or** `steps`; `timeoutMs` | `type` | no |
 | `wait_shell` | `shell`; `text`, `command`, `quietMs`, `since`, `timeoutMs` | `read` | yes |
+| `observe_shell` | `shell`; `wake`, `quietMs`, **or** `stop` | `read` | yes |
 | `close_shell` | `shell` | `type`, and opened by an agent | no |
 
 - An argument a tool does not know is refused. An empty `keys` or `text` array counts as omitted. Ranges: the constants at the top of `lib/tools.js`.
@@ -53,6 +54,10 @@ Declared in `conductor.plugin.json` (descriptions, input and output schemas), im
 - **Lifetime:** a shell outlives the session that opened it. It ends with `close_shell`, the user closing its pane or tab, a plugin or cc restart, or the deletion of its worktree ([sweep](architecture.md#worktree-sweep)). If cc gives up on an `open_shell` call, the shell is closed, since nobody learned its id.
 - **Limit:** `AGENT_SHELLS_PER_CHECKOUT` (`lib/sessionManager.js`) agent-opened shells per checkout, counting ended ones and opens in progress.
 - Typing by an agent never detaches the browser.
+
+## Observing
+
+`observe_shell` has the session sent a message when a command finishes or new output falls silent, so it need not hold a turn open. What it gets, when the terminal pauses for it and how observing ends: [observing](observing.md).
 
 ## Typing in steps
 
@@ -70,6 +75,7 @@ After the last step the call ends with the first of these:
 |---|---|
 | `command` | the last step pressed Enter at the shell's prompt, and its input has [finished](#command-completion) |
 | `exit` | the shell is not running |
+| `paused` | the terminal [waits for this caller](observing.md#the-pause) to consume its output; `held` holds the positions |
 | `quiet` | nothing was printed for the step's `quietMs`. Omitted: `QUIET_RUNNING_MS` while the last step's command runs and is not full-screen, else `QUIET_SETTLED_MS`. A program that redraws more often than that never falls silent |
 | `timeout` | `timeoutMs` passed since the call began |
 
@@ -79,6 +85,7 @@ After the last step the call ends with the first of these:
 |---|---|
 | the user made the shell private | `SHELL_PRIVATE`, with how many steps were typed and no shell text; also during the last wait |
 | the shell ended | `reason: exit` |
+| the terminal paused for this caller | `reason: paused` |
 | the user lowered access to `read` | `reason: access` |
 | the user pressed any key since the first step was sent, Enter and Ctrl+C included | `reason: user-typed` |
 | another agent call typed in the shell | `reason: other-input` |
@@ -108,8 +115,11 @@ After the last step the call ends with the first of these:
 | `cursor` | `{row, col}`, from 1; row 1 is the top of the screen. It can stand to the right of its line's end | `null` |
 | `rows`, `scrollback` | the screen's height; how many lines of `text` are above the screen | `null` |
 
-- **`type_shell` and `wait_shell`** give the screen while a full-screen program shows, that is, while the terminal is on its alternate screen. Otherwise they give the output, also right after such a program has quit. `top` never goes full-screen: its output is fragments, and `read_shell` gives its screen.
+- **`type_shell` and `wait_shell`** give the screen while a full-screen program shows, that is, while the terminal is on its alternate screen and no prompt has been marked since it got there (a program that died there leaves it showing). Otherwise they give the output, also right after such a program has quit. `top` never goes full-screen: its output is fragments, and `read_shell` gives its screen.
 - **`read_shell`** gives the output with `since`, else the screen.
+- **`until`** ends the output at that position instead of the newest; it needs `since`, except with `mode: skip`. `end` in the result is where the output ends.
+- **`mode`** matters in an [observed shell](observing.md#consumed-and-told): `consume` (the default), `peek`, or `skip`, which returns no text, moves past everything up to `until` or now, and gives `skipped`.
+- **`held`** of `read_shell` is `{from, to}` while the terminal is still [paused for the caller](observing.md#the-pause) after this read, else `null`.
 
 **Text view** (`lib/toolViews.js`):
 
@@ -130,7 +140,8 @@ Answered as `{error, code, details?}`; `details` is `{shell, link}` when one she
 | `SHELL_PRIVATE` | read, wait, type or close on a private shell, or one that became private during the call | ask the user to raise its access |
 | `SHELL_READ_ONLY` | type or close at `read`, or access lowered to it before the first step | ask the user to allow typing |
 | `SHELL_USER_OPENED` | close on a shell the user opened | ask the user to close it |
-| `SHELL_NOT_RUNNING` | type into an ended shell | open a new one |
+| `SHELL_NOT_RUNNING` | type into, or observe, an ended shell | open a new one |
+| `COMMANDS_UNSUPPORTED` | `observe_shell` with `wake: commands` in a shell that cannot report commands | `wake: "output"` |
 | `USER_TYPING` | the user has typed at the shell's prompt; nothing was typed | ask the user to press Enter or Ctrl+C there, or use another shell |
 | `SHELL_LIMIT` | the checkout is at its limit | close one |
 | `OUT_OF_SCOPE` | `open_shell` names a checkout that is not the caller's | omit `project` and `worktree` |
@@ -145,7 +156,7 @@ A shell's output is also kept as plain text (`lib/outputLog.js`), addressed by *
 
 - Escape sequences are dropped, also when split across messages. A line break is one newline; a carriage return that rewrites a line starts a new one; cursor-right becomes spaces; other cursor moves start a new line unless the text is already at the start of one.
 - A carriage return at the very end of the output is not a newline yet: it could be the first half of a line break, and positions must not shift. It becomes one when more output arrives.
-- The last `LOG_MAX_CHARS` characters are kept. A `since` older than that sets `missed`; in `wait_shell`, so does a command whose output is not all kept.
+- The last `LOG_MAX_CHARS` characters are kept, and [more while the shell is observed](observing.md#the-pause). A `since` older than that sets `missed`; in `wait_shell`, so does a command whose output is not all kept.
 - **`position`** in a result is where the output ends: a screen shown with it is never older. `type_shell` also returns [`since`](#typing-in-steps), a position just before its input. Passing either as `since` misses nothing.
 - Programs that draw a screen repaint, so their output text is fragments: read the screen instead.
 
@@ -159,11 +170,13 @@ A shell's output is also kept as plain text (`lib/outputLog.js`), addressed by *
 | `command` | `command` is true and the input typed at `since` has finished |
 | `exit` | the shell is not running |
 | `untracked` | `command` is true and cannot end this wait; the result's `untracked` says [why](#command-completion). At once, also when `text` or `quietMs` is given |
+| `paused` | the terminal [waits for this caller](observing.md#the-pause) to consume its output |
 | `quiet` | nothing was printed for `quietMs`, counted from the later of the call and the last output, so time spent looking up the caller counts |
 | `timeout` | `timeoutMs` passed |
 
 - `command` needs a `since` that is where an input that pressed Enter was sent (`INVALID_ARGUMENT` otherwise); the last `RECORDS_MAX` such inputs are known. Of several at one position, the latest counts; when that is input to a running command that was typed at the same position, the command counts, whether it still runs or has finished.
 - `since` defaults to the moment of the call, so older text is never a match. With an earlier `since`, `match.beforeCall` marks a match printed before the call. `alreadyOnScreen` says whether a wanted text was visible at the moment of the call.
+- A pause for another observer silences the shell, so a `quiet` wait can end during it.
 - The echo of typed input is output too: wait for text the command line does not contain.
 - The longest wait plus the caller lookup's deadline stays below `mcp.timeoutMs` (pinned by `tests/manifest.test.mjs`).
 

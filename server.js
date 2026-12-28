@@ -5,16 +5,19 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApi } from './lib/api.js';
 import { createCcClient } from './lib/ccClient.js';
+import { createCcLink } from './lib/ccLink.js';
 import { loadConfig } from './lib/config.js';
 import { createCallers } from './lib/callers.js';
 import { createLayoutStore } from './lib/layoutStore.js';
 import { migrateLayoutShellIds } from './lib/migrateLayoutShellIds.js';
 import { migrateLegacyDataDir } from './lib/migrateLegacyDataDir.js';
 import { createMcpRoute } from './lib/mcpRoute.js';
+import { createObservers } from './lib/observers.js';
 import { createPtyProbe } from './lib/ptyProbe.js';
 import { SECURITY_HEADERS } from './lib/securityHeaders.js';
 import { createSessionManager } from './lib/sessionManager.js';
 import { createShellLaunch } from './lib/shellLaunch.js';
+import { REAL_CLOCK } from './lib/shellWait.js';
 import { createTools } from './lib/tools.js';
 import { createWorktreeSweep } from './lib/worktreeSweep.js';
 import { createWsGateway } from './lib/wsGateway.js';
@@ -27,7 +30,7 @@ const ASSET_RE = /^\/((?:assets\/)?[A-Za-z0-9][A-Za-z0-9_-]*\.(html|js|css|svg|p
 
 // Everything but `distDir`, `conductorUrl` and `dataDir` is a test seam. Without
 // `conductorUrl`/`dataDir` the backend runs standalone (UI and health only).
-export function createServer({ distDir = DEFAULT_DIST, conductorUrl = null, dataDir = null, log = console, shellLaunch } = {}) {
+export function createServer({ distDir = DEFAULT_DIST, conductorUrl = null, dataDir = null, log = console, shellLaunch, observedMaxChars } = {}) {
   const built = () => fs.existsSync(path.join(distDir, 'index.html'));
   const inside = (rel) => {
     try {
@@ -43,7 +46,10 @@ export function createServer({ distDir = DEFAULT_DIST, conductorUrl = null, data
     const cc = createCcClient(conductorUrl);
     const probe = createPtyProbe({ cc, log });
     const manager = createSessionManager({ cc, shellLaunch: shellLaunch ?? createShellLaunch({ cc, dataDir }), probe, log });
-    host = { cc, probe, manager, layouts: createLayoutStore(dataDir), tools: createTools({ cc, manager, callers: createCallers({ cc }) }), sweep: createWorktreeSweep({ cc, manager, log }) };
+    const link = createCcLink({ url: conductorUrl, log, clock: REAL_CLOCK });
+    const observers = createObservers({ cc, link, manager, clock: REAL_CLOCK, log, maxChars: observedMaxChars });
+    const tools = createTools({ cc, manager, callers: createCallers({ cc }), observers });
+    host = { cc, probe, manager, observers, layouts: createLayoutStore(dataDir), tools, sweep: createWorktreeSweep({ cc, manager, log }) };
     host.sweep.start();
   } else {
     log.warn('code-terminal: CONDUCTOR_URL is unset; running standalone (UI and health only)');
@@ -57,7 +63,7 @@ export function createServer({ distDir = DEFAULT_DIST, conductorUrl = null, data
   });
   app.get('/api/health', (_req, res) => res.json({ ok: true }));
   // Before the page's API: the two refuse each other's callers.
-  app.use('/api/mcp', createMcpRoute({ tools: host?.tools ?? null, listenPort, log }));
+  app.use('/api/mcp', createMcpRoute({ tools: host?.tools ?? null, observers: host?.observers ?? null, listenPort, log }));
   app.use('/api', createApi({ host, listenPort, log }));
   app.get('/cct.py', (_req, res) => res.type('text/x-python').sendFile('cct.py', { root: CLIENT_DIR }));
 
@@ -92,9 +98,10 @@ export function createServer({ distDir = DEFAULT_DIST, conductorUrl = null, data
     const headers = Object.entries(SECURITY_HEADERS).map(([k, v]) => `${k}: ${v}\r\n`).join('');
     socket.end(`HTTP/1.1 ${status} ${http.STATUS_CODES[status]}\r\n${headers}Content-Length: 0\r\nConnection: close\r\n\r\n`);
   });
-  // Stops the sweep and closes every upstream terminal.
+  // Stops the sweep and the observers, then closes every upstream terminal: closing tells no observer.
   server.shutdown = () => {
     host?.sweep.stop();
+    host?.observers.stop();
     host?.manager.closeAll();
   };
   return server;

@@ -9,7 +9,7 @@ const project = (name: string, extra: Partial<ProjectInfo> = {}): ProjectInfo =>
   name, path: `/p/${name}`, system: 'local', remoteId: null, workspace: null, worktrees: [], terminal: { state: 'available' }, ...extra,
 });
 const session = (project: string, worktree: string | null, kind: 'running' | 'ended' = 'running'): SessionInfo => ({
-  id: `${project}-${worktree}-${kind}-${Math.random()}`, ordinal: 1, project, worktree, state: { kind }, title: '', access: 'private', openedBy: 'user', name: null,
+  id: `${project}-${worktree}-${kind}-${Math.random()}`, ordinal: 1, project, worktree, state: { kind }, title: '', access: 'private', openedBy: 'user', name: null, observers: [],
 });
 
 function setup(projects: ProjectInfo[] | null, sessions: SessionInfo[] = [], error: string | null = null) {

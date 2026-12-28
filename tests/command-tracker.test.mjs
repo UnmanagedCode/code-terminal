@@ -596,3 +596,41 @@ test('against a model shell, a command that only the user typed is never given t
   }
   assert.ok(given > 1000, `only ${given} commands were given, so the test shows little`);
 });
+
+// Invariant: every command that finishes at the prompt is reported once, whoever typed it; a line that ran nothing and the first prompt are not.
+test('onFinished gets each command that ran, with or without an agent record', () => {
+  const finished = [];
+  const log = new OutputLog();
+  const tracker = new CommandTracker({ reportsCommands: true, now: () => 0, onFinished: (c) => finished.push([c.exitCode, log.read(c.from, c.to).text]) });
+  const mark = (body) => tracker.osc(`7717;42;${body}`, log.end);
+  const print = (text) => log.append(Buffer.from(text));
+  mark('P;0;0');
+  print('$ ');
+  assert.deepEqual(finished, [], 'the first prompt');
+  tracker.userInput();
+  mark('C');
+  print('out\n');
+  mark('P;3;0');
+  print('$ ');
+  assert.deepEqual(finished, [[3, 'out\n']]);
+  // An empty line and Ctrl+C at the prompt print the next prompt with no start mark.
+  tracker.userInput();
+  mark('P;0;0');
+  print('$ ');
+  tracker.userInput();
+  mark('P;130;0');
+  assert.equal(finished.length, 1);
+});
+
+test('reporting is unknown before the first prompt, then yes, or no in a shell that reports nothing', () => {
+  assert.equal(setup({ reportsCommands: false }).tracker.reporting, 'no');
+  const s = setup();
+  assert.equal(s.tracker.reporting, 'unknown');
+  s.prompt();
+  assert.equal(s.tracker.reporting, 'yes');
+  s.mark('C');
+  assert.equal(s.tracker.reporting, 'yes');
+  const unsupported = setup();
+  unsupported.mark('U');
+  assert.equal(unsupported.tracker.reporting, 'no');
+});

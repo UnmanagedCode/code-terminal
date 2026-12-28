@@ -39,16 +39,28 @@ function connect(id = ID, attach = connectSession) {
   const shells: unknown[] = [];
   const levels: unknown[] = [];
   const lines: boolean[] = [];
+  const observers: unknown[] = [];
   const conn = attach(id, () => ({ cols: 80, rows: 24 }), {
     onHello() {}, onBytes() {}, onState: (s) => states.push(s.kind),
     onShell: (s) => shells.push(s), onAccess: (l) => levels.push(l), onUserLine: (o) => lines.push(o),
+    onObservers: (o) => observers.push(o),
   }, () => colors);
   FakeSocket.all.at(-1)!.open();
   const hear = (m: unknown) => FakeSocket.all.at(-1)!.onmessage?.({ data: JSON.stringify(m) });
-  return { conn, states, shells, levels, lines, hear };
+  return { conn, states, shells, levels, lines, observers, hear };
 }
 
 describe('connectSession', () => {
+  // Invariant: who observes is heard with every hello and change, and unknown once the socket is gone.
+  test('observers: with hello, with each change, null after a close', () => {
+    const { observers, hear } = connect();
+    const one = [{ id: 'a', label: 'fix login', paused: false }];
+    hear({ type: 'hello', state: { kind: 'running' }, connection: 'c1', observers: one });
+    hear({ type: 'observers', observers: [] });
+    FakeSocket.all[0].drop(4000);
+    expect(observers).toEqual([one, [], null]);
+  });
+
   test('attaches to the session io URL relative to the page, with the size', () => {
     connect();
     const u = FakeSocket.all[0].url;

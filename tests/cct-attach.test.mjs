@@ -188,6 +188,16 @@ describe('queries of programs', { concurrency: 4 }, () => {
   });
 });
 
+// Invariant: an attached client goes on unchanged when the shell is observed: it ignores the message.
+test('observing a shell changes nothing for an attached client', OPTS, async () => {
+  const { t, shell, print } = await h.attached({ access: 'read' });
+  await h.use('boss', 'observe_shell', { shell, wake: 'output' });
+  await h.use('boss', 'observe_shell', { shell, stop: true });
+  print('after-observing');
+  await t.shows('after-observing');
+  assert.ok(!t.raw.includes('observers'), t.raw);
+});
+
 // Invariant: agents are held back by what the user enters, never by what the terminal reports by itself.
 describe('the user line', { concurrency: 4 }, () => {
   const FOCUS = '\x1b[I\x1b[O';

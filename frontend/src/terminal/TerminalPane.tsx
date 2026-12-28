@@ -1,12 +1,12 @@
 // One pane: an xterm.js terminal attached to a backend session, its header, and
 // the session's state with Restart once it is over.
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import '@xterm/xterm/css/xterm.css';
 import { clampTitle, SCROLLBACK_LINES, type AccessLevel } from '../../../shared/terminal.js';
-import { createSession, isTimeout, isUnanswered, type SessionInfo, type ShellOrigin } from '../api';
+import { createSession, isTimeout, isUnanswered, stopObserver, type Observer, type SessionInfo, type ShellOrigin } from '../api';
 import { checkoutLabel, type Checkout } from '../checkout';
 import { GivenName } from '../GivenName';
 import type { Pane, SplitDir } from '../layout/tree';
@@ -16,7 +16,9 @@ import { ExtraKeys } from './ExtraKeysBar';
 import { keySequence, Modifiers, type ExtraKeyId } from './extraKeys';
 import { watchKeyPresses } from './keyPresses';
 import { attachClipboardKeys } from './keys';
+import { terminalHasFocus } from '../popup/useMenuButton';
 import { activateLink, linkTip, type LinkTip } from './links';
+import { ObserverMenu } from './ObserverMenu';
 import { PaneHeader } from './PaneHeader';
 import { silenceQueryReplies } from './queryReplies';
 import { connectSession, type ConnState, type Connection } from './socket';
@@ -47,6 +49,9 @@ type Props = {
   onSetAccess(level: AccessLevel): Promise<boolean>;
   onProblem(message: ReactNode): void;
 };
+
+// How long the stop of an observer may take.
+const STOP_TIMEOUT_MS = 10_000;
 
 // Whether a menu or dialog is open, anywhere on the page.
 const popupOpen = () => document.querySelector('[role="menu"], dialog[open]') !== null;
@@ -86,6 +91,8 @@ export function TerminalPane({ checkout, pane, listed, listedAt, focused, onFocu
   // The newest level known, for what outlives a render.
   const newest = useRef<Learned | null>(null);
   const [lineOpen, setLineOpen] = useState(false);
+  // Who observes, as the socket says; null while it says nothing.
+  const [heardObservers, setHeardObservers] = useState<Observer[] | null>(null);
   const [tip, setTip] = useState<LinkTip>(null);
   const [size, setSize] = useState({ cols: 0, rows: 0 });
   const [restartError, setRestartError] = useState<string | null>(null);
@@ -99,6 +106,7 @@ export function TerminalPane({ checkout, pane, listed, listedAt, focused, onFocu
     setShell(null);
     setHeard(null);
     setLineOpen(false);
+    setHeardObservers(null);
     if (!sessionId) {
       setState({ kind: 'ended' });
       return;
@@ -162,6 +170,7 @@ export function TerminalPane({ checkout, pane, listed, listedAt, focused, onFocu
           setHeard(newest.current);
         },
         onUserLine: setLineOpen,
+        onObservers: setHeardObservers,
         onBytes: (d) => t.write(d),
         onState: setState,
       }, terminalTheme);
@@ -265,6 +274,26 @@ export function TerminalPane({ checkout, pane, listed, listedAt, focused, onFocu
     }
   }
 
+  const observers = heardObservers ?? listed?.observers ?? [];
+  const focusTerminal = () => (touchInput.current ?? term.current)?.focus();
+  // Who the terminal is paused for; told only while the pane is attached to a running shell.
+  const paused = heardObservers && state.kind === 'running' ? heardObservers.filter((o) => o.paused) : [];
+
+  const bannerId = useId();
+  // Whether the press on a banner's button took focus from the terminal.
+  const bannerFromTerminal = useRef(false);
+
+  async function stopObserving(observer: Observer) {
+    try {
+      await stopObserver(pane.sessionId!, observer.id, AbortSignal.timeout(STOP_TIMEOUT_MS));
+    } catch (e) {
+      const name = <GivenName>{observer.label}</GivenName>;
+      onProblem(isUnanswered(e)
+        ? <>No answer{isTimeout(e) ? ' in time' : ''}: {name} may still be observing.</>
+        : <>Observing not stopped for {name}. {e instanceof Error ? e.message : String(e)}</>);
+    }
+  }
+
   const note = stateText(state);
   return (
     <section
@@ -280,9 +309,12 @@ export function TerminalPane({ checkout, pane, listed, listedAt, focused, onFocu
     >
       <PaneHeader agentName={agentName} title={shownTitle} held={held} onSplit={onSplit}
         onClose={() => onClose(shell && { ...shell, running: !isOver(state) })}
+        observers={observers.length > 0 && (
+          <ObserverMenu key={`observers-${pane.sessionId}`} observers={observers} onStop={(o) => void stopObserving(o)} onFocusTerminal={focusTerminal} />
+        )}
         access={access && (
           <AccessSwitch key={pane.sessionId} level={access} held={held} onChange={changeAccess}
-            onFocusTerminal={() => (touchInput.current ?? term.current)?.focus()} />
+            onFocusTerminal={focusTerminal} />
         )} />
       <div className="pane-body" ref={body}>
         <div className="pane-terminal" ref={host} />
@@ -296,6 +328,22 @@ export function TerminalPane({ checkout, pane, listed, listedAt, focused, onFocu
               <button type="button" className="button button-outline" onClick={() => conn.current?.reattach()}>Reattach here</button>
             )}
             {restartError && <span className="pane-error">{restartError}</span>}
+          </div>
+        )}
+        {paused.length > 0 && (
+          <div className="pane-banners">
+            {paused.map((o) => (
+              <div key={o.id} className="pane-state pane-state-paused" role="status">
+                <span id={`${bannerId}-${o.id}`}><strong>Paused:</strong> waiting for <bdi>{o.label}</bdi> to read the output. Ctrl+C still works.</span>
+                <button type="button" className="button button-outline" aria-describedby={`${bannerId}-${o.id}`}
+                  onPointerDown={() => { bannerFromTerminal.current = terminalHasFocus(); }}
+                  onClick={(e) => {
+                    // The button goes: the terminal gets focus back, or takes it from a keyboard user.
+                    if (e.detail === 0 || bannerFromTerminal.current) focusTerminal();
+                    void stopObserving(o);
+                  }}>Stop observing</button>
+              </div>
+            ))}
           </div>
         )}
         {tip && <div className="link-tip" role="tooltip" style={{ left: tip.x + 12, top: tip.y + 12 }}>{tip.text}</div>}

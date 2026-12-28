@@ -14,8 +14,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 // The cc commit whose `GET /api/terminal` and plugin manifest rules (`menuItems`, typed `mcp` tools) this plugin is
-// built against; it must also pass `CONDUCTOR_PLUGIN_DATA_DIR` to the plugin backend.
-export const CC_COMMIT = '2ed1af2e';
+// built against; it must also pass `CONDUCTOR_PLUGIN_DATA_DIR` to the plugin backend, and its `send_prompt` take
+// `plugin`, without which no observer gets a message; and its terminal helper must pass input on while its
+// output is not read, without which no key reaches a paused program.
+export const CC_COMMIT = 'ad462b46';
 export const PLUGIN_ID = 'code-terminal';
 const BOOT_TIMEOUT_MS = 240_000;
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -54,7 +56,8 @@ function copyPlugin(dest) {
   sh('npm', ['run', 'prepare'], { cwd: dest });
 }
 
-export async function startScratchCc({ log = (m) => console.error(`[scratch-cc] ${m}`) } = {}) {
+// `scenario`: what the fake CLI of its sessions does (cc's tests/fake-claude-engine.mjs); by default they say nothing.
+export async function startScratchCc({ log = (m) => console.error(`[scratch-cc] ${m}`), scenario = {} } = {}) {
   const projectsRoot = process.env.CC_PROJECTS_ROOT;
   if (!projectsRoot) throw new Error('CC_PROJECTS_ROOT is not set: export the absolute projects root');
   const ccSource = path.join(projectsRoot, 'code-conductor');
@@ -62,9 +65,8 @@ export async function startScratchCc({ log = (m) => console.error(`[scratch-cc] 
   const ccDir = path.join(tmp, 'cc');
   const home = path.join(tmp, 'home');
   fs.mkdirSync(home);
-  // An idle session: the fake CLI starts and says nothing.
-  const scenario = path.join(tmp, 'fake-claude-scenario.json');
-  fs.writeFileSync(scenario, '{}');
+  const scenarioFile = path.join(tmp, 'fake-claude-scenario.json');
+  fs.writeFileSync(scenarioFile, JSON.stringify(scenario));
 
   log(`cloning cc at ${CC_COMMIT} into ${ccDir}`);
   sh('git', ['clone', '-q', '--no-hardlinks', ccSource, ccDir]);
@@ -76,7 +78,7 @@ export async function startScratchCc({ log = (m) => console.error(`[scratch-cc] 
     PATH: process.env.PATH, HOME: home, USER: process.env.USER ?? os.userInfo().username, LANG: 'C.UTF-8', TERM: 'xterm-256color',
     PORT: String(port), CC_ISOLATED_ROOT: tmp, ORCH_DISABLE_MCP_AUTOREGISTER: '1',
     // Sessions run cc's fake CLI, never a real one.
-    CLAUDE_BIN: `node ${path.join(ccDir, 'tests/fake-claude.mjs')}`, FAKE_CLAUDE_SCENARIO: scenario,
+    CLAUDE_BIN: `node ${path.join(ccDir, 'tests/fake-claude.mjs')}`, FAKE_CLAUDE_SCENARIO: scenarioFile,
   };
   const logFile = path.join(tmp, 'cc.log');
   const out = fs.openSync(logFile, 'a');

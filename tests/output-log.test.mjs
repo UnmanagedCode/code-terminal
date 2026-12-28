@@ -106,3 +106,83 @@ test('an OSC that is too long, cut off or ended by ST is not reported, and what 
     ['cut off by a colour', '\x1b]7717;1;C\x1b[31m'], ['a DCS', '\x1bP7717;1;C\x07\x1b\\'],
   ]) assert.deepEqual(marksOf(...[osc].flat(), 'a', '\x1b]7717;1;E\x07'), { marks: [['7717;1;E', 1]], text: 'a' }, what);
 });
+
+const MI = 1024 * 1024;
+// `n` characters in lines of 64, from line `from` on.
+const lines = (from, n) => Array.from({ length: n / 64 }, (_, i) => `${from + i}`.padEnd(63, '.') + '\n').join('');
+
+// Invariant: a log nobody observes keeps exactly its last LOG_MAX_CHARS.
+test('unobserved, the start is the end less the limit', () => {
+  const log = new OutputLog();
+  for (let i = 0; i < 40; i++) {
+    log.append(Buffer.from(lines(i * 1024, 64 * 1024)));
+    assert.equal(log.start, Math.max(0, log.end - LOG_MAX_CHARS));
+  }
+});
+
+// Invariant: nothing from the floor on is discarded, however far past the limit; consuming discards nothing within it.
+test('retention keeps everything from the floor, and the last limit characters', () => {
+  const log = new OutputLog();
+  log.retain({ limit: 2 * MI, floor: 100 });
+  const all = lines(0, 4 * MI);
+  log.append(Buffer.from(all));
+  assert.equal(log.start, 100);
+  assert.equal(log.read(100).text, all.slice(100));
+  // The floor rises with what is consumed: nothing within the limit goes.
+  log.retain({ limit: 2 * MI, floor: log.end });
+  assert.equal(log.start, log.end - 2 * MI);
+  log.retain({ limit: 2 * MI, floor: MI });
+  assert.equal(log.start, log.end - 2 * MI, 'what was discarded does not come back');
+});
+
+test('releasing a log trims it at once', () => {
+  const log = new OutputLog();
+  log.retain({ limit: 4 * MI, floor: 0 });
+  const all = lines(0, 4 * MI);
+  log.append(Buffer.from(all));
+  log.retain();
+  assert.equal(log.start, log.end - LOG_MAX_CHARS);
+  assert.deepEqual(log.read(0), { text: all.slice(-LOG_MAX_CHARS), missed: true });
+});
+
+// Invariant: how a chunk is stored never changes a character of it.
+test('full chunks read back unchanged, Latin and not', () => {
+  const log = new OutputLog();
+  const parts = ['a'.repeat(5000), 'é\u00ff'.repeat(3000), 'Ω漢𝔘'.repeat(2000), 'x\n'];
+  for (const part of parts) for (let i = 0; i < part.length; i += 1000) log.append(Buffer.from(part.slice(i, i + 1000).toWellFormed()));
+  const expected = parts.flatMap((part) => Array.from({ length: Math.ceil(part.length / 1000) }, (_, i) => Buffer.from(part.slice(i * 1000, i * 1000 + 1000).toWellFormed()).toString())).join('');
+  assert.equal(log.read(0).text, expected);
+});
+
+// Invariant: the log knows, to the position, what was printed on the alternate screen, however the escape was split.
+test('full-screen ranges follow the alternate screen', () => {
+  const log = new OutputLog();
+  for (const piece of ['ab\x1b[?10', '49hcd\x1b[?1049lef', '\x1b[?47hgh\x1bcij', '\x1b[?1047h', 'kl']) log.append(Buffer.from(piece));
+  assert.deepEqual(log.split(0, log.end).map((p) => [log.read(p.from, p.to).text, p.fullScreen]),
+    [['ab', false], ['cd', true], ['ef', false], ['gh', true], ['ij', false], ['kl', true]]);
+  assert.equal(log.screenFrom(log.end), 10);
+  assert.equal(log.screenFrom(3), 2);
+  assert.equal(log.screenFrom(6), 6, 'no full-screen program showed there');
+  log.retain({ limit: 3 });
+  assert.deepEqual(log.split(log.start, log.end).map((p) => p.fullScreen), [false, true]);
+});
+
+// Invariant: a prompt ends a full-screen range that no program left, until the screen is entered or left again.
+test('a prompt leaves an abandoned alternate screen', () => {
+  const log = new OutputLog();
+  const print = (text) => log.append(Buffer.from(text));
+  log.promptShown();
+  assert.equal(log.abandonedScreen, false, 'no alternate screen showed');
+  print('a\x1b[?1049hbc');
+  log.promptShown();
+  print('de');
+  assert.deepEqual(log.split(0, log.end).map((p) => [log.read(p.from, p.to).text, p.fullScreen]), [['a', false], ['bc', true], ['de', false]]);
+  assert.equal(log.abandonedScreen, true);
+  print('\x1b[?1049l');
+  assert.equal(log.abandonedScreen, false);
+  print('\x1b[?1049hf');
+  log.promptShown();
+  print('\x1b[?1049hg');
+  assert.equal(log.abandonedScreen, false);
+  assert.equal(log.screenFrom(log.end), log.end - 1);
+});

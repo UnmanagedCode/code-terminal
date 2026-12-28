@@ -27,7 +27,7 @@ Details: [docs/features.md](docs/features.md).
 - **Serving:** `server.js` listens on `127.0.0.1:$PORT` (default 4000), serves an allowlist of files from `frontend/dist`, and sends a CSP and `nosniff` on every response.
 - **Security:** every upgrade and every `/api/*` request except `GET /api/health` and `/api/mcp` passes an Origin/Host guard that refuses cross-site reads and mutations and any request naming the backend's own port (a direct dial, or DNS rebinding onto that port); mutations need a JSON content type. The tool endpoint `/api/mcp` has its own guard, which admits calls of the shape cc sends (no Origin, the backend's own loopback address as Host, JSON); a local process can make the same call. Health and static files, `/cct.py` among them, are unguarded. See [docs/protocol.md](docs/protocol.md#request-guard).
 - **Data:** `$CONDUCTOR_PLUGIN_DATA_DIR` (cc sets it to `<PROJECTS_ROOT>/.code-conductor/plugins/data/code-terminal`; layouts, history, shell integration); on other Systems `$HOME/.local/state/code-terminal/`.
-- **Host contract:** `index.html` (served at `/plugins/code-terminal/`) loads `../../pluginBridge.js` and `../../pluginTheme.css`, so they resolve under whatever URL prefix cc is served at; all other URLs are relative; route state in `?project=<name>[&worktree=<name>]`, and `&shell=<id>` in a link shows that shell (cc's menu sends `?ccProject=&ccWorktree=`, replaced by that route); open tabs in `localStorage` (`code-terminal:tabs`); width capped by `var(--cc-session-width, none)`; `frontend/src/cc-theme-fallback.css` keeps the page legible standalone.
+- **Host contract:** `index.html` (served at `/plugins/code-terminal/`) loads `../../pluginBridge.js` and `../../pluginTheme.css`, so they resolve under whatever URL prefix cc is served at; all other URLs are relative; route state in `?project=<name>[&worktree=<name>]`, and `&shell=<id>` in a link shows that shell (cc's menu sends `?ccProject=&ccWorktree=`, replaced by that route); open tabs in `localStorage` (`code-terminal:tabs`); width capped by `var(--cc-session-width, none)`; `frontend/src/cc-theme-fallback.css` keeps the page legible standalone. Observing a shell (`observe_shell`) needs a cc whose `send_prompt` accepts `plugin`; an older cc refuses every message to an observer, which the backend logs and retries.
 
 ```
 conductor.plugin.json   plugin manifest
@@ -61,7 +61,7 @@ Internals: [docs/architecture.md](docs/architecture.md).
 | `d=$(mktemp -d) && sh harness/fetch-zsh.sh "$d"`, then `TEST_ZSH_ROOT="$d" REQUIRE_ZSH=1 npm run test:server` | also tests a real zsh on a Debian host that has none; installs nothing |
 | `TEST_PYTHON=<python> node --test tests/cct.test.mjs tests/cct-attach.test.mjs` | tests the command-line client on another Python (3.9 is the oldest it supports) |
 | `RUN_REAL_CC=1 npm run test:server` | also runs `tests/integration/` against scratch ccs (needs `CC_PROJECTS_ROOT`) |
-| `node harness/playwright/run.mjs [split\|reload\|history\|untrusted-output\|tabs\|menu\|mobile\|replies\|agents\|agents-mobile\|takeover]` | visual scenarios against a scratch cc; screenshots in `harness/playwright/out/` |
+| `node harness/playwright/run.mjs [split\|reload\|history\|untrusted-output\|tabs\|menu\|mobile\|replies\|agents\|agents-mobile\|takeover\|observers\|observers-mobile]` | visual scenarios against a scratch cc; screenshots in `harness/playwright/out/` |
 | `node harness/playwright/screenshot.mjs [out.png]` | screenshot of the standalone page |
 | `npx vite build --config harness/mobile-input/vite.config.ts` | builds the phone test page into `harness/mobile-input/dist/` |
 
@@ -79,6 +79,7 @@ All need `CC_PROJECTS_ROOT` exported when run outside a cc-spawned shell.
 - Browsers that ignore `interactive-widget=resizes-content` (iOS Safari) overlay the soft keyboard instead of resizing the page, so it can cover the extra-keys bar.
 - Agents are held back from typing only while the user types at the shell's own prompt, not inside programs or over SSH: [the user-line rule](docs/agent-shells.md#the-user-line-rule).
 - Access levels are lost, with the shells, when the plugin backend restarts.
+- [Observations](docs/observing.md) are lost when the plugin backend restarts.
 - Access levels guide cooperating agents; they do not stop hostile local code, which can call the tool endpoint as any session or the access route with a forged `Origin`.
 - Shells do not survive a restart of the plugin backend, of cc, or of a remote System's provider: their panes show `ended` with **Restart**.
 - bash runs as an interactive shell that loads the login files itself, not as `bash -l` (a login bash never reads an init file, which per-project history needs).

@@ -40,7 +40,7 @@ const project = (name: string, worktrees: string[] = [], terminal: unknown = { s
   worktrees: worktrees.map((w) => ({ name: w, path: `/w/${w}`, branch: null })),
 });
 const info = (id: string, ordinal: number, worktree: string | null = null, kind = 'running') =>
-  ({ id, ordinal, project: 'alpha', worktree, state: { kind }, title: '', access: 'private', openedBy: 'user', name: null });
+  ({ id, ordinal, project: 'alpha', worktree, state: { kind }, title: '', access: 'private', openedBy: 'user', name: null, observers: [] });
 
 type Call = { url: string; init: RequestInit };
 type HostOpts = {

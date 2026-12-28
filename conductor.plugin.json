@@ -117,21 +117,50 @@
         }
       },
       {
-        "name": "read_shell",
-        "description": "What a shell shows now, or with `since` everything it printed after a position.",
+        "name": "observe_shell",
+        "description": "Be woken by what happens in a shell from now on, without holding a turn open. Returns at once: end your turn, and a message comes when there is news; news during a turn comes as one message after it. Use wait_shell when you need the outcome within this turn. Output is held until you have consumed it (read_shell, `mode`). When too much is held, the terminal pauses, and with it a program that keeps printing, until you have consumed all of it. Calling again changes your choice.",
         "inputSchema": {
           "type": "object",
           "properties": {
             "shell": { "type": "string", "description": "A shell id from list_shells or open_shell." },
-            "lines": { "type": "integer", "description": "Scrollback lines to include above the screen, 0-5000." },
-            "since": { "type": "integer", "description": "A position; not together with lines." }
+            "wake": { "type": "string", "enum": ["commands", "output"], "description": "commands (default): each command that finishes at the shell's prompt, whoever typed it, with its exit code. output: new output once the shell falls silent; use it inside SSH, a REPL or any program that keeps running." },
+            "quietMs": { "type": "integer", "description": "For output: the silence to wait for, 100-60000; 5000 when omitted." },
+            "stop": { "type": "boolean", "description": "true: end your observing; not together with wake or quietMs." }
           },
           "required": ["shell"]
         },
         "outputSchema": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["shell", "link", "state", "title", "view", "text", "from", "cursor", "rows", "scrollback", "fullScreen", "position", "missed"],
+          "required": ["shell", "link", "observing", "wake", "quietMs", "position"],
+          "properties": {
+            "shell": { "type": "string" },
+            "link": { "type": "string", "description": "Opens this shell for the user." },
+            "observing": { "type": "boolean", "description": "false after stop." },
+            "wake": { "type": ["string", "null"], "enum": ["commands", "output", null] },
+            "quietMs": { "type": ["integer", "null"], "description": "null unless wake is output." },
+            "position": { "type": "integer", "description": "Output after it is reported." }
+          }
+        }
+      },
+      {
+        "name": "read_shell",
+        "description": "What a shell shows now, or with `since` what it printed after a position. In a shell you observe, this consumes what it returns in full; a shortened view consumes only what it shows. A screen consumes nothing unless a full-screen program shows it, and then only what was printed since it went full-screen. Output is guaranteed for one read: once consumed it can be discarded, and reading it again then returns `missed`, with `from` where the kept output starts.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "shell": { "type": "string", "description": "A shell id from list_shells or open_shell." },
+            "lines": { "type": "integer", "description": "Scrollback lines to include above the screen, 0-5000." },
+            "since": { "type": "integer", "description": "A position; not together with lines." },
+            "until": { "type": "integer", "description": "A position: end there instead of at the newest output. Needs since, except with mode skip." },
+            "mode": { "type": "string", "enum": ["consume", "peek", "skip"], "description": "consume: the default. peek: return it without consuming it; it still counts as held. skip: return no text and consume everything up to until, or up to now; for output you do not need, not for making room. In a shell you do not observe, skip gives the position to pass as since." }
+          },
+          "required": ["shell"]
+        },
+        "outputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["shell", "link", "state", "title", "view", "text", "from", "cursor", "rows", "scrollback", "fullScreen", "position", "missed", "end", "observing", "skipped", "held"],
           "properties": {
             "shell": { "type": "string" },
             "link": { "type": "string", "description": "Opens this shell for the user." },
@@ -161,7 +190,17 @@
             "scrollback": { "type": ["integer", "null"], "description": "Lines of text above the screen; null for output." },
             "fullScreen": { "type": "boolean" },
             "position": { "type": "integer", "description": "Pass it as since to continue from here." },
-            "missed": { "type": "boolean", "description": "Output after since was already discarded." }
+            "missed": { "type": "boolean", "description": "Output after since was already discarded." },
+            "end": { "type": "integer", "description": "Where the shell's output ends now; past position when until cut it." },
+            "observing": { "type": "boolean", "description": "Whether you observe this shell." },
+            "skipped": { "type": ["integer", "null"], "description": "Characters skipped unread; null unless mode is skip." },
+            "held": {
+              "type": ["object", "null"],
+              "additionalProperties": false,
+              "required": ["from", "to"],
+              "properties": { "from": { "type": "integer" }, "to": { "type": "integer" } },
+              "description": "The positions still waiting to be consumed, while the terminal is paused for you."
+            }
           }
         }
       },
@@ -187,7 +226,7 @@
         "outputSchema": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["shell", "link", "state", "title", "sent", "unsent", "reason", "running", "commands", "untracked", "since", "view", "text", "from", "cursor", "rows", "scrollback", "fullScreen", "position", "missed"],
+          "required": ["shell", "link", "state", "title", "sent", "unsent", "reason", "running", "commands", "untracked", "since", "view", "text", "from", "cursor", "rows", "scrollback", "fullScreen", "position", "missed", "held"],
           "properties": {
             "shell": { "type": "string" },
             "link": { "type": "string", "description": "Opens this shell for the user." },
@@ -205,7 +244,14 @@
             "title": { "type": "string" },
             "sent": { "type": "integer", "description": "Steps typed." },
             "unsent": { "type": "integer", "description": "Steps not typed; reason says why." },
-            "reason": { "type": "string", "enum": ["command", "quiet", "exit", "timeout", "user-typed", "other-input", "access"] },
+            "reason": { "type": "string", "enum": ["command", "quiet", "exit", "timeout", "user-typed", "other-input", "access", "paused"] },
+            "held": {
+              "type": ["object", "null"],
+              "additionalProperties": false,
+              "required": ["from", "to"],
+              "properties": { "from": { "type": "integer" }, "to": { "type": "integer" } },
+              "description": "The positions waiting to be consumed, when reason is paused."
+            },
             "running": { "type": "boolean", "description": "A command this call started is still tracked and unfinished." },
             "commands": {
               "type": "array",
@@ -261,7 +307,7 @@
         "outputSchema": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["shell", "link", "state", "reason", "match", "commands", "untracked", "alreadyOnScreen", "view", "text", "from", "cursor", "rows", "scrollback", "fullScreen", "position", "missed"],
+          "required": ["shell", "link", "state", "reason", "match", "commands", "untracked", "alreadyOnScreen", "view", "text", "from", "cursor", "rows", "scrollback", "fullScreen", "position", "missed", "held"],
           "properties": {
             "shell": { "type": "string" },
             "link": { "type": "string", "description": "Opens this shell for the user." },
@@ -276,7 +322,14 @@
                 "error": { "type": ["string", "null"] }
               }
             },
-            "reason": { "type": "string", "enum": ["text", "command", "quiet", "exit", "untracked", "timeout"] },
+            "reason": { "type": "string", "enum": ["text", "command", "quiet", "exit", "untracked", "timeout", "paused"] },
+            "held": {
+              "type": ["object", "null"],
+              "additionalProperties": false,
+              "required": ["from", "to"],
+              "properties": { "from": { "type": "integer" }, "to": { "type": "integer" } },
+              "description": "The positions waiting to be consumed, when reason is paused."
+            },
             "match": {
               "type": ["object", "null"],
               "additionalProperties": false,

@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
+import { createHash } from 'node:crypto';
 import { createCcClient } from '../lib/ccClient.js';
 import { Refusal } from '../lib/refusal.js';
 import { startFakeCc, projectRow } from './fakeCc.mjs';
@@ -18,6 +19,32 @@ test('the terminal dial to cc carries no Origin and delivers the spec unchanged'
     assert.deepEqual(fake.opens[0].spec, SPEC);
     ws.close();
   } finally { await fake.close(); }
+});
+
+test('output cc sends along with the upgrade reaches a caller that listens after the open', async () => {
+  // The 101 and a binary frame in one write, so both arrive in one read.
+  const server = net.createServer((socket) => socket.once('data', (request) => {
+    const key = /sec-websocket-key: (\S+)/i.exec(String(request))[1];
+    const accept = createHash('sha1').update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
+    socket.write(Buffer.concat([
+      Buffer.from(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`),
+      Buffer.from([0x82, 2]), Buffer.from('$ '),
+    ]));
+  }));
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  let ws;
+  try {
+    ws = await createCcClient(`http://127.0.0.1:${server.address().port}`).openTerminal(SPEC);
+    await new Promise((r) => setImmediate(r));
+    const got = [];
+    ws.on('message', (data) => got.push(String(data)));
+    ws.resume();
+    await until(() => got.length > 0, 2000, 'the output sent with the upgrade');
+    assert.deepEqual(got, ['$ ']);
+  } finally {
+    ws?.terminate();
+    await new Promise((r) => server.close(r));
+  }
 });
 
 test("a refused open surfaces cc's status, code and error unchanged", async () => {
@@ -111,4 +138,25 @@ test('a failed message makes the session failed with its error', async () => {
     await until(async () => (await sessionState(port, id))?.kind === 'failed', 2000, 'failed');
     assert.deepEqual(await sessionState(port, id), { kind: 'failed', code: 'ETRANSPORT', error: 'provider died' });
   });
+});
+
+// Invariant: a message carries the plugin's id, and a refusal is told from an outcome that is unknown.
+test('sendAsPlugin: delivered, refused and unknown', async () => {
+  const fake = await startFakeCc();
+  try {
+    const cc = createCcClient(fake.url, { sendTimeoutMs: 100 });
+    await cc.sendAsPlugin('s1', 'hello');
+    assert.deepEqual(fake.sends, [{ sessionId: 's1', text: 'hello', plugin: 'code-terminal' }]);
+    for (const answer of [
+      { status: 200, body: { ok: false, code: 'SESSION_NOT_LIVE', reason: 'gone' } },
+      { status: 200, body: { error: 'it failed', code: 'TOOL_ERROR' } },
+      { status: 404, body: { error: 'no', code: 'TOOL_UNKNOWN' } },
+      { status: 500, body: { error: 'boom', code: 'INTERNAL' } },
+    ]) {
+      fake.send = () => answer;
+      await assert.rejects(cc.sendAsPlugin('s1', 'x'), { code: 'SEND_REFUSED' }, JSON.stringify(answer));
+    }
+    fake.send = () => 'hang';
+    await assert.rejects(cc.sendAsPlugin('s1', 'x'), { code: 'HOST_TIMEOUT' });
+  } finally { await fake.close(); }
 });

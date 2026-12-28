@@ -8,7 +8,7 @@ import { createSessionManager } from '../lib/sessionManager.js';
 import { buildSpec } from '../lib/shellLaunch.js';
 import { waitForShell } from '../lib/shellWait.js';
 import { createTools } from '../lib/tools.js';
-import { StubSocket, callTool, fakeClock, pressKeys, quietLog, toolHarness, turns, until } from './helpers.mjs';
+import { StubSocket, callTool, fakeClock, pressKeys, quietLog, toolHarness, turns, until, noObservers } from './helpers.mjs';
 
 function setup({ reportsCommands = false } = {}) {
   const upstream = new StubSocket();
@@ -37,7 +37,7 @@ test('text: the earliest of the wanted texts ends the wait, with its line and po
   const r = await w.done;
   assert.deepEqual(r, {
     reason: 'text', match: { text: 'READY', line: 'server READY on 80', position: 11, beforeCall: false },
-    commands: [], untracked: null, missed: false,
+    commands: [], finished: [], untracked: null, missed: false,
   });
   assert.deepEqual([clock.pending(), listeners()], [0, 0]);
 });
@@ -311,7 +311,7 @@ test('an abort or a lowered access ends a command wait, with no listener and no 
 function toolWait({ session, clock }, args, lookup = () => {}) {
   const callers = async () => { await Promise.resolve(); lookup(); return { conductor: true, planMode: false }; };
   const w = { settled: false };
-  w.done = createTools({ manager: { get: () => session }, callers, clock }).call('wait_shell', { shell: 'id-1', ...args }, 'main').finally(() => { w.settled = true; });
+  w.done = createTools({ manager: { get: () => session }, callers, clock, observers: noObservers }).call('wait_shell', { shell: 'id-1', ...args }, 'main').then((r) => r.result).finally(() => { w.settled = true; });
   return w;
 }
 
@@ -394,8 +394,8 @@ async function opened(shell) {
     probe: { noteRefusal() {}, noteSuccess() {} }, log: quietLog,
   });
   const session = await manager.create({ project: 'alpha', worktree: null, cols: 80, rows: 24, openedBy: 'agent', name: 'x' });
-  const tools = createTools({ manager, callers: async () => ({ conductor: true, planMode: false }), clock });
-  const use = (tool, args) => tools.call(tool, { shell: session.id, ...args }, 'main');
+  const tools = createTools({ manager, callers: async () => ({ conductor: true, planMode: false }), clock, observers: noObservers });
+  const use = async (tool, args) => (await tools.call(tool, { shell: session.id, ...args }, 'main')).result;
   return { session, clock, use, print: (text) => upstream.emit('message', Buffer.from(text), true) };
 }
 
@@ -474,3 +474,22 @@ test('through the tool: privacy refuses the waiting call, a close ends it with e
   assert.deepEqual([r.reason, r.state.kind], ['exit', 'ended']);
   await until(async () => (await h.rows()).length === 0, 2000, 'the close');
 }));
+
+// Invariant: a pause of the caller's own ends a wait after what the output tells, and before silence or the time limit.
+test('paused stands after text, command, exit and untracked, and before quiet and timeout', async () => {
+  for (const [what, options, cause, reason] of [
+    ['nothing else', {}, () => {}, 'paused'],
+    ['a wanted text too', { texts: ['READY'] }, (s) => s.print('READY'), 'text'],
+    ['the shell ended too', {}, (s) => s.upstream.emit('message', Buffer.from('{"type":"exit","code":0,"signal":null}'), false), 'exit'],
+    ['quiet and the time up too', { quietMs: 100, timeoutMs: 100 }, (s) => s.clock.advance(100), 'paused'],
+  ]) {
+    const s = setup();
+    let paused = false;
+    const w = s.wait({ ...options, paused: () => paused });
+    paused = true;
+    cause(s);
+    s.session.setObservers([{ id: 'a', label: 'a', paused: true }]);
+    assert.equal((await w.done).reason, reason, what);
+    assert.deepEqual([s.clock.pending(), s.listeners()], [0, 0], what);
+  }
+});

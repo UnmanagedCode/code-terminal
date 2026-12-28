@@ -1,11 +1,12 @@
 # Architecture
 
-> See also: [README](../README.md) · [features](features.md) · [protocol](protocol.md) · [agent shells](agent-shells.md)
+> See also: [README](../README.md) · [observing](observing.md) · [features](features.md) · [protocol](protocol.md) · [agent shells](agent-shells.md)
 
 ```
 browser pane ──ws "api/sessions/<id>/io"──▶ cc /plugins/code-terminal/ proxy ──▶ backend (wsGateway → Session)
 cct (a terminal) ──the same socket and REST──▶ cc proxy ──▶ backend
 backend ──ws, no Origin──▶ $CONDUCTOR_URL/api/terminal?spec=…   (a local or provider System)
+backend ──ws, no Origin──▶ $CONDUCTOR_URL/ws; HTTP ──▶ …/mcp/tools/send_prompt, …/api/settings/models   (while a shell is observed)
 backend ──HTTP──▶ $CONDUCTOR_URL/api/projects, /api/projects/:name/location, /api/projects/:name/worktrees, /api/instances, /api/exec
 cc agent ──MCP──▶ cc ──HTTP, no Origin──▶ backend /api/mcp (mcpRoute → tools → Session)
 ```
@@ -25,9 +26,14 @@ cc is only the byte pipe: the backend owns sessions, scrollback and reattach. A 
 | `securityHeaders.js` | `CSP` and `SECURITY_HEADERS`, sent on every response |
 | `refusal.js` | `Refusal`: a status + `{code, error}`, cc's or the plugin's |
 | `ccClient.js` | cc REST and `openTerminal`, each with a deadline and a byte cap; parses a pre-upgrade refusal body |
+| `ccLink.js` | cc's `/ws`: calls back on each change of the session list and each connect, reconnecting with backoff; open only while the observers need it |
+| `observers.js` | who observes which shell, what each was told and consumed, when news is due, when a terminal is held and how observing ends; no I/O of its own ([observing](observing.md)) |
+| `observerPost.js` | per cc session one send at a time, when the session can take it, and the retry |
+| `observerMessages.js` | the messages' texts, and which ranges each showed |
+| `covered.js` | a set of position ranges |
 | `ptyProbe.js` | per-`(system, remoteId)` terminal availability |
 | `shellLaunch.js` + `shell/` | integration install per System; `buildSpec` |
-| `session.js` | one terminal: upstream socket, headless mirror, output log, access level, one client, agent input, state, change events, backpressure |
+| `session.js` | one terminal: upstream socket, headless mirror, output log, access level, observers to show and hold for, one client, agent input, state, change events, backpressure |
 | `wholeOutput.js` | cuts the output into whole characters and whole escape sequences before it reaches the mirror and the page |
 | `outputLog.js` | the output as plain text with absolute positions, bounded; reports OSC strings with their position |
 | `commandTracker.js` | which finished commands belong to an agent's input, from the shell's marks and what was typed; whether the user typed at the prompt that shows; no I/O, injected clock |
@@ -51,7 +57,7 @@ cc is only the byte pipe: the backend owns sessions, scrollback and reattach. A 
 ## Session lifecycle
 
 - **Number:** each session gets the next per-project `ordinal` from the manager.
-- **Create:** `cc.projectLocation` → `shellLaunch.specFor` (installs on first use per System) → `cc.openTerminal`. A refusal updates the pty probe's cache and is passed to the caller; a success marks the System available.
+- **Create:** `cc.projectLocation` → `shellLaunch.specFor` (installs on first use per System) → `cc.openTerminal`. A refusal updates the pty probe's cache and is passed to the caller; a success marks the System available. The terminal comes back paused: `Session` subscribes, then resumes it, so output cc sends along with the upgrade response is not lost.
 - **Whole pieces:** `WholeOutput` holds back an unfinished character or escape sequence until the rest arrives, and the mirror and the page get the same pieces. So an attach always falls between two whole sequences, whatever byte the program stopped at. For well-formed output this delays nothing visible. In malformed output, a control character inside an unfinished sequence, and an OSC or DCS ended by a bare ESC, take effect only once the sequence completes, where xterm alone would act at once. A sequence over `SEQUENCE_MAX_BYTES` is dropped whole; one that is never properly terminated can take the sequence that ends it along.
 - **Mirror:** that output goes into an `@xterm/headless` terminal (`scrollback: SCROLLBACK_LINES`) with `@xterm/addon-serialize`.
 - **Output log:** the same bytes also go into an `OutputLog`, synchronously, from the shell's start and whatever its access level, so raising the level needs no copying ([positions](agent-shells.md#positions)).
@@ -61,7 +67,7 @@ cc is only the byte pipe: the backend owns sessions, scrollback and reattach. A 
   - The snapshot carries text, colours and attributes, the cursor, the alternate screen, and the modes `@xterm/addon-serialize` writes. It does not carry the scroll region, character sets, tab stops, the saved cursor, newline mode, the colour of blank lines below the last text, or a wrap pending above the last text: a program that set one and goes on relying on it can look different in the page until it repaints.
 - **States:** `running` → `exited` (cc's `exit` message) / `failed` (cc's `failed`) / `ended` (upstream closed without a message, e.g. 1006 when cc exits; or the session was killed). A session that ended by itself stays in the registry, replayable, until it is killed; a kill (`DELETE`, closing its checkout, `close_shell`, the worktree sweep) takes it out of the registry at once.
 - **Backpressure:**
-  - Output: the upstream socket is paused while unsent bytes to the client reach `CLIENT_HIGH_WATER_BYTES`, or unparsed bytes in the mirror reach `MIRROR_HIGH_WATER_BYTES`; resumed when the client has none outstanding and the mirror is under its mark. cc then pauses the program.
+  - Output: the upstream socket is paused while unsent bytes to the client reach `CLIENT_HIGH_WATER_BYTES`, or unparsed bytes in the mirror reach `MIRROR_HIGH_WATER_BYTES`; also while an observer of the shell is [behind](observing.md#the-pause). Resumed when the client has none outstanding, the mirror is under its mark and no observer holds it. A program that keeps printing stops once the buffers on the way are full.
   - Input: the browser socket is paused while unsent input to cc reaches `UPSTREAM_HIGH_WATER_BYTES`, resumed at zero.
   - With no client attached, output still flows into the mirror.
 - **Shutdown:** SIGTERM/SIGINT stops the worktree sweep and closes every upstream (`closeAll`).
@@ -169,6 +175,8 @@ $HOME/.local/state/code-terminal/       same shell/ and history/ on any other Sy
 | `terminal/TerminalPane.tsx` | xterm lifecycle (fit + web-links addons), states, Restart, link tooltip; `onData` runs through the pane's `Modifiers.apply` before `sendInput`; bar keys enter through `term.input` |
 | `terminal/PaneHeader.tsx` | the header; every variant is in the DOM and container queries in `index.css` choose by the header's own width |
 | `terminal/AccessSwitch.tsx` | the access switch, its menu, and where focus goes after it |
+| `terminal/ObserverMenu.tsx` | the observers' button and its menu |
+| `popup/useMenuButton.ts` | what a button that opens a menu in the pane's header shares |
 | `terminal/useHeldLine.ts` | true once the user's typing at the prompt has kept agents out for `HELD_HINT_DELAY_MS` |
 | `terminal/socket.ts` | the attach socket; the shell's origin, access level and whether the user's typing keeps agents out; `sendInput` sends the key message before the bytes; backoff reattach; keeps the connection ID per shell in `sessionStorage` and sends it on each connect, with a takeover only on `reattach`; reports the theme's colours on each connect; asks `GET api/sessions` whether a dropped session still exists |
 | `terminal/keyPresses.ts` | `watchKeyPresses`: whether what xterm sends was entered by the user, by the browser event being handled |
@@ -195,15 +203,15 @@ $HOME/.local/state/code-terminal/       same shell/ and history/ on any other Sy
 | Suite | Where | Run | Notes |
 |---|---|---|---|
 | backend | `tests/*.test.mjs` | `npm run test:server` | node:test against `tests/fakeCc.mjs` (http + ws stand-in for cc, injected as `conductorUrl`); `tests/helpers.mjs` sets Host/Origin freely |
-| agent tools | `tests/{mcp-guard,tools-access,tools-shells,tool-views,shell-wait,shell-type,command-tracker,output-log,keys,query-replies,terminal-colors,worktree-sweep}.test.mjs` | in the backend suite | `toolHarness` and `callTool` (`tests/helpers.mjs`) send exactly cc's request; `tests/schemaCheck.mjs` checks results against the manifest's `outputSchema`s; clocks are injected |
+| agent tools | `tests/{mcp-guard,tools-access,tools-shells,tool-views,shell-wait,shell-type,command-tracker,output-log,keys,query-replies,terminal-colors,worktree-sweep,covered,observers,observer-post,observer-messages,tools-observe,cc-link}.test.mjs` | in the backend suite | `toolHarness` and `callTool` (`tests/helpers.mjs`) send exactly cc's request; `tests/schemaCheck.mjs` checks results against the manifest's `outputSchema`s; clocks are injected |
 | shell history | `tests/shell-history.test.mjs` | in the backend suite | real bash and zsh over pipes, temp HOME with hostile dotfiles |
 | command completion | `tests/shell-commands.test.mjs`, `tests/shell-hooks.test.mjs` | in the backend suite | real bash and zsh on a pty (`tests/fixtures/ptyBridge.py`, needs `python3`) in the real `Session`; the second compares the screen with the same shell without the integration, under the user's own hooks and options |
-| programs | `tests/programs.test.mjs`, `tests/skill-example.test.mjs` | in the backend suite | the tools (`openTools`, `tests/realShells.mjs`) on a real shell and real `more`, vim and top, each skipped when missing; the second runs the code block of the shipped skill as written |
+| programs | `tests/programs.test.mjs`, `tests/skill-example.test.mjs` | in the backend suite | the tools (`openTools`, `tests/realShells.mjs`) on a real shell and real `more`, vim and top, each skipped when missing; the second runs the code blocks of the shipped skill as written |
 | command-line client | `tests/cct.test.mjs`, `tests/cct-attach.test.mjs` | in the backend suite; `TEST_PYTHON=<python>` picks the interpreter | the real `client/cct.py`, in place, through the fake cc's stand-in for cc's proxy (`fake.pluginPort`); `tests/cctTerminal.mjs` runs it on a pty with an `@xterm/headless` terminal that answers what reaches it, and compares `stty -g` before and after |
 | frontend | `frontend/src/**/*.test.ts(x)` | `npm run test:web` | vitest + happy-dom; xterm is mocked in `TerminalPane.test.tsx`; `palette.test.ts` pins cc's tokens |
 | config, boot, migration | `tests/config.test.mjs`, `tests/migrate-legacy-data-dir.test.mjs`, `tests/migrate-layout-shell-ids.test.mjs`, `tests/boot.test.mjs` | in the backend suite | `loadConfig` rules, the boot-time store move and layout rewrite, and `node server.js` exit/listen behaviour in fixture dirs |
 | real cc | `tests/integration/*.test.mjs` | `RUN_REAL_CC=1 npm run test:server` | skipped otherwise; each file boots its own scratch cc |
-| visual | `harness/playwright/scenarios/*.mjs` (`split`, `reload`, `history`, `untrusted-output`, `tabs`, `menu`, `mobile`, `replies`, `agents`, `agents-mobile`, `takeover`) | `node harness/playwright/run.mjs [scenario…]` | needs `CC_PROJECTS_ROOT`; a scenario may export `contextOptions`, merged into `newContext` (`mobile` and `agents-mobile` use a 360×740 touch viewport); fails on any CSP violation, page error or dialog; screenshots in `harness/playwright/out/` |
+| visual | `harness/playwright/scenarios/*.mjs` (`split`, `reload`, `history`, `untrusted-output`, `tabs`, `menu`, `mobile`, `replies`, `agents`, `agents-mobile`, `takeover`, `observers`, `observers-mobile`) | `node harness/playwright/run.mjs [scenario…]` | needs `CC_PROJECTS_ROOT`; a scenario may export `contextOptions`, merged into `newContext` (`mobile`, `agents-mobile` and `observers-mobile` use a 360×740 touch viewport); fails on any CSP violation, page error or dialog; screenshots in `harness/playwright/out/` |
 
 - **Pty bridge** (`tests/fixtures/ptyBridge.py`): never blocks on input, since a program that echoes stops reading while its output waits.
 - **Real shells** (`tests/realShells.mjs`): bash from PATH; zsh from PATH or from `TEST_ZSH_ROOT`, a directory `sh harness/fetch-zsh.sh <empty dir>` filled (Debian's packages, unpacked, nothing installed). Without a zsh its tests skip; `REQUIRE_ZSH=1` makes that a failure. `TEST_OLD_BASH=<path>` also tests a bash from before 4.4.
