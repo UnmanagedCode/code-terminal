@@ -185,7 +185,8 @@ test('an editor opened by type_shell does not report its own typed line', withTo
   h.fake.hint();
   s.term.ws.send(Buffer.from(' saved'), { binary: true });
   await until(() => h.fake.sends.length === 1);
-  assert.doesNotMatch(h.fake.sends[0].text, /vim notes/);
+  assert.match(h.fake.sends[0].text, /: a full-screen program has new output, up to position \d+\. read_shell without since returns its screen\.$/);
+  assert.doesNotMatch(h.fake.sends[0].text, /New output before it/);
 }));
 
 // Invariant: an answer cc no longer waits for consumes nothing.

@@ -29,7 +29,7 @@ cc is only the byte pipe: the backend owns sessions, scrollback and reattach. A 
 | `ccLink.js` | cc's `/ws`: calls back on each change of the session list and each connect, reconnecting with backoff; open only while the observers need it |
 | `observers.js` | who observes which shell, what each was told and consumed, when news is due, when a terminal is held and how observing ends; no I/O of its own ([observing](observing.md)) |
 | `observerPost.js` | per cc session one send at a time, when the session can take it, and the retry |
-| `observerMessages.js` | the messages' texts, and which ranges each showed |
+| `observerMessages.js` | the messages' texts |
 | `covered.js` | a set of position ranges |
 | `ptyProbe.js` | per-`(system, remoteId)` terminal availability |
 | `shellLaunch.js` + `shell/` | integration install per System; `buildSpec` |

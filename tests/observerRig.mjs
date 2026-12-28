@@ -1,5 +1,6 @@
 // The observer registry on real `Session`s with stub sockets, a fake clock and
 // an in-memory cc.
+import assert from 'node:assert/strict';
 import { createObservers } from '../lib/observers.js';
 import { Session } from '../lib/session.js';
 import { instanceRow } from './fakeCc.mjs';
@@ -96,6 +97,21 @@ export function rig({ maxChars = 1000 } = {}) {
   r.observers = createObservers({ cc: r.cc, link: r.link, manager: { get: (id) => shells.get(id) }, clock, log: { ...quietLog, warn: (m) => r.log.push(m) }, maxChars });
   return r;
 }
+
+// The ranges of new output `message` names for the shell `id`, as [from, to] pairs.
+export function namedRanges(id, message) {
+  const block = message.split('\n\n').find((b) => b.startsWith(`Shell \`${id}\``));
+  assert.ok(block, `no block of ${id} in: ${message}`);
+  const lists = block.matchAll(/(?:^All new output:|^New output before it:|: new output at) positions ([^.]*)\./gm);
+  return [...lists].flatMap(([, list]) => [...list.matchAll(/(\d+) to (\d+)/g)].map(([, from, to]) => [Number(from), Number(to)]));
+}
+
+// The text at those ranges: what the reader of the message gets from `read_shell`.
+export const newOutput = (s, message) => namedRanges(s.session.id, message).map(([from, to]) => {
+  const { text, missed } = s.session.output.read(from, to);
+  assert.equal(missed, false, `${from} to ${to} is gone`);
+  return text;
+}).join('');
 
 // What the tools hand over after a `read_shell` of output, to override per test.
 export const readSeen = (s, { id = 'obs', from, position, ...more }) => ({
