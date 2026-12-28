@@ -34,7 +34,9 @@ Each observation holds two sets of positions, starting at the end of the output 
 | Own `type_shell` / `wait_shell` | as `read_shell` `consume` | from where its output starts to `position`; for a screen, from where its program went full-screen |
 | Buffer-full notice | nothing | nothing |
 
-- A tool's answer counts only when cc did not hang up on the call.
+- **A tool's answer counts** only while the turn that asked for it goes on, since cc does not hang up on the call of a turn it interrupted. When the answer is ready, cc must list the caller as not `idle` and not `interrupting`, with the same `turnEndSeq` as when it called, and must not have hung up. Otherwise nothing is consumed or told, and it can come again.
+- **What remains:** an interrupt that reaches cc after that check, while the answer is on its way, still counts an answer the agent does not get.
+- A caller cc lists as `idle` while something of its session still calls tools (a background subagent) consumes nothing: a pause ends when the session reads in a turn of its own.
 - A finished command's exit code stays news until a message or an own result gave it.
 - What a program does with what it got is not looked at: a `run_code` read counts.
 
@@ -43,7 +45,7 @@ Each observation holds two sets of positions, starting at the end of the output 
 Sent with cc's `send_prompt`, marked as the plugin's (`lib/observerPost.js`, texts in `lib/observerMessages.js`).
 
 - **One at a time** per cc session, built when it is sent, holding all that is due for all shells it observes.
-- **When:** while the session is idle. News during a turn comes as one message after it.
+- **When:** while the session is idle. News during a turn comes as one message after it; until cc's session list changes, held news costs no request.
 - **The buffer-full notice** is sent alone, once per pause, also during a turn when the session's model takes a message then (cc's `resolveMidTurnSteering`).
 - **Long output:** over `RECENT_MAX_CHARS`, the message holds the last lines (`REPORT_TAIL_CHARS`) and the ranges it left out, which stay unconsumed.
 - **Full-screen program:** the screen, not the output's fragments. The screen covers only what was printed since the program went full-screen (`OutputLog.screenFrom`); what was printed before is reported as output, in the same message.
@@ -74,7 +76,8 @@ While a shell is observed, its output log keeps the last `OBSERVED_MAX_CHARS` ch
 
 - Every ending lifts that observer's hold on the terminal.
 - **A session has ended** when cc lists no row with its id, or a row that is `exited` or `crashed` without `rewriteBlocksPrompts`. A rewind, prune or model switch is not an end.
-- The backend hears of changes over cc's `/ws` (`lib/ccLink.js`), which it holds only while someone observes or an ending is unsent.
+- The backend hears of changes over cc's `/ws` (`lib/ccLink.js`), which it holds only while someone observes or an ending is unsent. A list it could not fetch is asked for again after `RETRY_MS`.
+- An ending not yet told is dropped when the session observes that shell again.
 
 ## Accepted consequences
 

@@ -23,7 +23,8 @@ test('the buffer-full notice goes alone and once per pause', async () => {
   await s.print('more');
   await r.idle();
   assert.deepEqual(r.messages(), []);
-  r.observers.delivered(readSeen(s, { from: 0, position: s.end }), [[0, s.end]]);
+  await r.turn(); // The session reads it.
+  await r.observers.delivered(readSeen(s, { from: 0, position: s.end }), [[0, s.end]]);
   await s.print('y'.repeat(200));
   assert.equal(r.messages().length, 1, 'a new pause, a new notice');
 });
@@ -159,4 +160,117 @@ test('hints during a refetch are combined', async () => {
   waiting.shift()();
   await r.settle();
   assert.equal(r.fetches, 2);
+});
+
+// Invariant: while its news waits for a turn to end, output costs no request to cc; cc's hint ends the wait.
+test('held news waits for the hint, not for more output', async () => {
+  const r = rig();
+  const s = r.shell('s1', { marks: false });
+  r.observe(s, { wake: 'output', quietMs: 100 });
+  await s.print('one\n');
+  await r.advance(100);
+  const before = r.fetches;
+  for (let i = 0; i < 50; i++) await s.print(`${i}\n`);
+  await r.advance(60_000);
+  assert.equal(r.fetches, before);
+  await r.idle();
+  assert.equal(r.messages().length, 1);
+});
+
+// Invariant: a pause reaches a session that can take the notice mid-turn, even while its news waits.
+test('a pause is told while the news waits', async () => {
+  const r = rig({ maxChars: 100 });
+  const s = r.shell('s1', { marks: false });
+  r.observe(s, { wake: 'output', quietMs: 10 });
+  await s.print('x\n');
+  await r.advance(10);
+  assert.deepEqual(r.messages(), []);
+  await s.print('y'.repeat(200));
+  assert.match(r.messages()[0], /read buffer .* is full/);
+});
+
+// Invariant: a session that ended is noticed even when the refetch after its hint failed and no other hint comes.
+test('a failed look at the list is tried again', async () => {
+  const r = rig({ maxChars: 100 });
+  const s = r.shell('s1', { marks: false });
+  r.observe(s);
+  await r.settle();
+  await s.print('x'.repeat(200));
+  assert.equal(r.observers.paused('obs', 's1'), true);
+  const listing = r.listing;
+  r.rows.splice(0, 1);
+  r.listing = async () => { throw new Error('down'); };
+  await r.hint();
+  assert.equal(r.observers.observing('obs', 's1'), true);
+  r.listing = listing;
+  await r.advance(RETRY_MS);
+  assert.equal(r.observers.observing('obs', 's1'), false);
+});
+
+// Invariant: what a message on its way tells is not told again by the ending that overtakes it.
+test('a shell that ends while a message is in flight does not repeat it', async () => {
+  const r = rig();
+  const s = r.shell();
+  r.observe(s);
+  let arrive;
+  r.send = () => new Promise((done) => { arrive = done; });
+  await r.idle();
+  await s.run('built\n');
+  await s.exit(0);
+  r.send = () => {};
+  arrive();
+  await r.settle();
+  const [first, second] = r.messages();
+  assert.match(first, /Exit code 0[^]*built/);
+  assert.match(second, /has ended/);
+  assert.doesNotMatch(second, /built|Exit code 0, output/);
+});
+
+// Invariant: a command whose result the observer got while a message was being built does not break the message.
+test('finished commands taken during the screen flush leave the rest of the message', async () => {
+  const r = rig();
+  const a = r.shell('s1');
+  const b = r.shell('s2', { marks: false });
+  r.observe(a);
+  r.observe(b, { wake: 'output', quietMs: 10 });
+  await a.run('built\n');
+  await b.print('tick\n');
+  await r.advance(10);
+  let release;
+  const flush = b.session.flush.bind(b.session);
+  // Holds only the call that takes a screen; the rig's own flushes go on.
+  b.session.flush = (look) => (look ? new Promise((done) => { release = () => done(flush(look)); }) : flush());
+  await r.idle();
+  assert.ok(release, 'the message is being built');
+  b.session.flush = flush;
+  await r.turn(); // The session calls a tool before the message is built.
+  await r.observers.delivered(readSeen(a, { mode: 'skip', from: null, position: a.end }), []);
+  release();
+  await r.settle();
+  assert.equal(r.log.length, 0, r.log.join());
+  const [text] = r.messages();
+  assert.match(text, /tick/);
+  assert.doesNotMatch(text, /built/);
+});
+
+// Invariant: a session that observes again is not told afterwards that its observing was stopped.
+test('registering again drops the ending that was not told yet', async () => {
+  const r = rig();
+  const s = r.shell('s1', { marks: false });
+  r.observe(s);
+  r.observers.userStop('s1', 'obs');
+  await r.settle();
+  r.observe(s);
+  await r.idle();
+  assert.deepEqual(r.messages(), []);
+});
+
+// Invariant: the page shows the session's name as cc lists it now.
+test('a renamed session shows its new name', async () => {
+  const r = rig();
+  const s = r.shell();
+  r.observe(s, { label: 'old name' });
+  r.rows[0].displayLabel = 'new name';
+  await r.hint();
+  assert.equal(s.session.info.observers[0].label, 'new name');
 });

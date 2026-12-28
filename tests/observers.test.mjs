@@ -71,7 +71,7 @@ test("after an own call that ended with a command, the prompt right after it doe
   const from = s.end;
   await s.print('\x1b]7717;42;C\x07mine\n');
   const own = { kind: 'own', mode: undefined, from, position: s.end, reason: 'command', endedAt: r.clock.now() };
-  r.observers.delivered(readSeen(s, own), [[from, s.end]]);
+  await r.observers.delivered(readSeen(s, own), [[from, s.end]]);
   await r.advance(QUIET_SETTLED_MS - 1);
   await s.print(PROMPT);
   await r.idle();
@@ -92,7 +92,7 @@ test('output told before the own call still wakes after it', async () => {
   await s.print('the job said this\n');
   const from = s.end;
   await s.print('mine\n');
-  r.observers.delivered(readSeen(s, { kind: 'own', from, position: s.end, reason: 'command', endedAt: r.clock.now() }), [[from, s.end]]);
+  await r.observers.delivered(readSeen(s, { kind: 'own', from, position: s.end, reason: 'command', endedAt: r.clock.now() }), [[from, s.end]]);
   await r.idle();
   await r.advance(100);
   const [text] = r.messages();
@@ -121,7 +121,7 @@ test('consume, peek, skip and the screen: what is told and what is consumed', as
     r.observe(s, { wake: 'output', quietMs: 100 });
     const from = s.end;
     await s.print(`${fields.fullScreen ? '\x1b[?1049h' : ''}0123456789\n`);
-    r.observers.delivered(readSeen(s, { from, position: s.end, ...fields }), shown(from, s.end));
+    await r.observers.delivered(readSeen(s, { from, position: s.end, ...fields }), shown(from, s.end));
     assert.equal(r.observers.held('obs', 's1').from, { end: s.end, from, 'from+4': from + 4 }[upTo], name);
     await r.idle();
     await r.advance(100);
@@ -136,7 +136,7 @@ test('a full-screen result does not cover what was printed before the switch', a
     const s = r.shell('s1', { marks: false });
     r.observe(s, { wake: 'output', quietMs: 100 });
     await s.print('FATAL: disk\n\x1b[?1049heditor');
-    r.observers.delivered(readSeen(s, { ...fields, fullScreen: true, from: null, position: s.end }), []);
+    await r.observers.delivered(readSeen(s, { ...fields, fullScreen: true, from: null, position: s.end }), []);
     assert.equal(r.observers.held('obs', 's1').from, 0, fields.kind);
     await r.idle();
     await r.advance(100);
@@ -152,8 +152,8 @@ test('reading does nothing for a session that does not observe, and never touche
   r.observe(s);
   r.observe(s, { id: 'two' });
   await s.print('abc\n');
-  r.observers.delivered(readSeen(s, { from: 0, position: s.end }), [[0, s.end]]);
-  r.observers.delivered(readSeen(s, { id: 'nobody', from: 0, position: s.end }), [[0, s.end]]);
+  await r.observers.delivered(readSeen(s, { from: 0, position: s.end }), [[0, s.end]]);
+  await r.observers.delivered(readSeen(s, { id: 'nobody', from: 0, position: s.end }), [[0, s.end]]);
   assert.equal(r.observers.held('obs', 's1').from, s.end);
   assert.equal(r.observers.held('two', 's1').from, 0);
 });
@@ -172,7 +172,7 @@ test('a finished command stays due after read_shell, not after an own result or 
     r.observe(s);
     const from = s.end;
     await s.run('out\n');
-    r.observers.delivered(readSeen(s, { from, position: s.end, ...seen(command) }), [[from, s.end]]);
+    await r.observers.delivered(readSeen(s, { from, position: s.end, ...seen(command) }), [[from, s.end]]);
     await r.idle();
     const sent = r.messages();
     assert.equal(sent.length, told ? 1 : 0, name);
@@ -189,9 +189,9 @@ test('a full buffer holds the terminal until everything is consumed; consuming i
   assert.deepEqual(paused(r, s), [false, false]);
   await s.print('yz');
   assert.deepEqual(paused(r, s), [true, true]);
-  r.observers.delivered(readSeen(s, { from: 0, position: 50 }), [[0, 50]]);
+  await r.observers.delivered(readSeen(s, { from: 0, position: 50 }), [[0, 50]]);
   assert.deepEqual(paused(r, s), [true, true]);
-  r.observers.delivered(readSeen(s, { from: 50, position: s.end }), [[50, s.end]]);
+  await r.observers.delivered(readSeen(s, { from: 50, position: s.end }), [[50, s.end]]);
   assert.deepEqual(paused(r, s), [false, false]);
 });
 
@@ -201,7 +201,7 @@ test('each observer has its own buffer and the slowest holds the terminal', asyn
   r.observe(s);
   r.observe(s, { id: 'two' });
   await s.print(lines(20));
-  r.observers.delivered(readSeen(s, { from: 0, position: s.end }), [[0, s.end]]);
+  await r.observers.delivered(readSeen(s, { from: 0, position: s.end }), [[0, s.end]]);
   assert.deepEqual(paused(r, s), [false, true]);
   assert.deepEqual(paused(r, s, 'two'), [true, true]);
   assert.equal(s.session.output.start, 0, "kept for the slower one");
@@ -344,4 +344,22 @@ test('a session that ended before registering is found at once', async () => {
   r.observe(s);
   await r.settle();
   assert.equal(r.observers.observing('obs', 's1'), false);
+});
+
+// Invariant: an answer counts only while the turn that asked for it goes on; otherwise everything stays held.
+test('an answer of a turn that is over counts nothing', async () => {
+  for (const [name, row, asked, counts] of [
+    ['the same turn', { status: 'turn', turnEndSeq: 3 }, 3, true],
+    ['the session is idle', { status: 'idle', turnEndSeq: 3 }, 3, false],
+    ['a later turn', { status: 'turn', turnEndSeq: 4 }, 3, false],
+    ['an interrupt is on its way', { status: 'turn', turnEndSeq: 3, interrupting: true }, 3, false],
+  ]) {
+    const r = rig();
+    const s = r.shell('s1', { marks: false });
+    r.observe(s);
+    await s.print('abc\n');
+    Object.assign(r.rows[0], row);
+    await r.observers.delivered(readSeen(s, { from: 0, position: s.end, turnEndSeq: asked }), [[0, s.end]]);
+    assert.equal(r.observers.held('obs', 's1').from, counts ? s.end : 0, name);
+  }
 });
