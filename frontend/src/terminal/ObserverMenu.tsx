@@ -22,7 +22,6 @@ export function ObserverMenu({ observers, onStop, onFocusTerminal }: Props) {
   useLayoutEffect(() => () => gone.current(), []);
   const id = useId();
   const paused = observers.some((o) => o.paused);
-  const only = observers.length === 1 ? observers[0] : null;
 
   return (
     <>
@@ -30,7 +29,7 @@ export function ObserverMenu({ observers, onStop, onFocusTerminal }: Props) {
         aria-label={`Observed by ${observers.map((o) => o.label).join(', ')}${paused ? ', terminal paused' : ''}`}>
         <span className="access-face" aria-hidden="true">
           <span className="access-icon"><BellIcon /></span>
-          <span className="observer-long">{only ? <>Observed by <bdi className="observer-label">{only.label}</bdi></> : `${observers.length} observers`}</span>
+          <span className="observer-long">{observers.length === 1 ? '1 observer' : `${observers.length} observers`}</span>
           <span className="observer-count">{observers.length}</span>
           {paused && <span className="access-badge"><PauseBadgeIcon /></span>}
         </span>

@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { ObserverMenu } from './ObserverMenu';
 
 const observer = (id: string, paused = false) => ({ id, label: `label ${id}`, paused });
@@ -21,6 +21,17 @@ describe('ObserverMenu', () => {
   ])('accessible name %#', (observers, name) => {
     render(<ObserverMenu observers={observers} onStop={() => {}} onFocusTerminal={() => {}} />);
     expect(screen.getByRole('button', { name }).getAttribute('aria-haspopup')).toBe('menu');
+  });
+
+  // Invariant: the chip's visible label is the observer count ("1 observer", "2 observers") and names no observer.
+  test.each([
+    ['1 observer', [observer('a')]],
+    ['2 observers', [observer('a'), observer('b')]],
+  ])('the visible label reads "%s"', (label, observers) => {
+    render(<ObserverMenu observers={observers} onStop={() => {}} onFocusTerminal={() => {}} />);
+    const button = screen.getByRole('button', { name: /^Observed by / });
+    expect(within(button).getByText(label, { exact: true })).toBeTruthy();
+    for (const o of observers) expect(button.textContent).not.toContain(o.label);
   });
 
   test('the menu says which observer the terminal is paused for', () => {

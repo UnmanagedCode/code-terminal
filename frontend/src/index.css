@@ -319,7 +319,6 @@ button, select { font: inherit; }
 .observer-button:hover .access-face, .observer-button[aria-expanded='true'] .access-face { background: var(--accent); }
 .observer-button .access-badge { display: flex; }
 .observer-long, .observer-count { display: none; }
-.observer-label { display: inline-block; max-width: 10rem; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
 .observer-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.25rem 0.5rem; padding: 0.125rem 0.25rem 0.125rem 0.5rem; }
 .observer-name { display: flex; flex: 1 1 8rem; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
 .observer-name > small { color: var(--muted-foreground); font-size: 0.75rem; }
