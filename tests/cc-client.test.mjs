@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
+import { createHash } from 'node:crypto';
 import { createCcClient } from '../lib/ccClient.js';
 import { Refusal } from '../lib/refusal.js';
 import { startFakeCc, projectRow } from './fakeCc.mjs';
@@ -18,6 +19,32 @@ test('the terminal dial to cc carries no Origin and delivers the spec unchanged'
     assert.deepEqual(fake.opens[0].spec, SPEC);
     ws.close();
   } finally { await fake.close(); }
+});
+
+test('output cc sends along with the upgrade reaches a caller that listens after the open', async () => {
+  // The 101 and a binary frame in one write, so both arrive in one read.
+  const server = net.createServer((socket) => socket.once('data', (request) => {
+    const key = /sec-websocket-key: (\S+)/i.exec(String(request))[1];
+    const accept = createHash('sha1').update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
+    socket.write(Buffer.concat([
+      Buffer.from(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`),
+      Buffer.from([0x82, 2]), Buffer.from('$ '),
+    ]));
+  }));
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  let ws;
+  try {
+    ws = await createCcClient(`http://127.0.0.1:${server.address().port}`).openTerminal(SPEC);
+    await new Promise((r) => setImmediate(r));
+    const got = [];
+    ws.on('message', (data) => got.push(String(data)));
+    ws.resume();
+    await until(() => got.length > 0, 2000, 'the output sent with the upgrade');
+    assert.deepEqual(got, ['$ ']);
+  } finally {
+    ws?.terminate();
+    await new Promise((r) => server.close(r));
+  }
 });
 
 test("a refused open surfaces cc's status, code and error unchanged", async () => {

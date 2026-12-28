@@ -57,7 +57,7 @@ cc is only the byte pipe: the backend owns sessions, scrollback and reattach. A 
 ## Session lifecycle
 
 - **Number:** each session gets the next per-project `ordinal` from the manager.
-- **Create:** `cc.projectLocation` → `shellLaunch.specFor` (installs on first use per System) → `cc.openTerminal`. A refusal updates the pty probe's cache and is passed to the caller; a success marks the System available.
+- **Create:** `cc.projectLocation` → `shellLaunch.specFor` (installs on first use per System) → `cc.openTerminal`. A refusal updates the pty probe's cache and is passed to the caller; a success marks the System available. The terminal comes back paused: `Session` subscribes, then resumes it, so output cc sends along with the upgrade response is not lost.
 - **Whole pieces:** `WholeOutput` holds back an unfinished character or escape sequence until the rest arrives, and the mirror and the page get the same pieces. So an attach always falls between two whole sequences, whatever byte the program stopped at. For well-formed output this delays nothing visible. In malformed output, a control character inside an unfinished sequence, and an OSC or DCS ended by a bare ESC, take effect only once the sequence completes, where xterm alone would act at once. A sequence over `SEQUENCE_MAX_BYTES` is dropped whole; one that is never properly terminated can take the sequence that ends it along.
 - **Mirror:** that output goes into an `@xterm/headless` terminal (`scrollback: SCROLLBACK_LINES`) with `@xterm/addon-serialize`.
 - **Output log:** the same bytes also go into an `OutputLog`, synchronously, from the shell's start and whatever its access level, so raising the level needs no copying ([positions](agent-shells.md#positions)).
