@@ -417,3 +417,18 @@ test('an observation that ends while its message is built is reported once', asy
   assert.equal(text.match(/Shell `s1`/g).length, 1, text);
   assert.match(text, /the user stopped your observing/);
 });
+
+// Invariant: once held news was sent, the session no longer waits: later output wakes it with no hint from cc.
+test('after held news was sent, later output wakes without a hint', async () => {
+  const r = rig();
+  const s = r.shell('s1', { marks: false });
+  r.observe(s, { wake: 'output', quietMs: 100 });
+  await s.print('held\n');
+  await r.advance(100);
+  assert.deepEqual(r.messages(), [], 'held during the turn');
+  await r.idle();
+  assert.equal(r.messages().length, 1);
+  await s.print('later\n');
+  await r.advance(100);
+  assert.match(r.messages().join(), /later/);
+});

@@ -533,3 +533,17 @@ test('switching to output before the first prompt never ends it as unable to rep
   await r.advance(100);
   assert.doesNotMatch(r.messages().join(), /cannot report finished commands/);
 });
+
+// Invariant: an exit code still untold when the shell ends is in the message that says it ended.
+test('a command finished just before the shell exits keeps its exit code in the ending', async () => {
+  const r = rig();
+  const s = r.shell();
+  r.observe(s);
+  await s.run('built\n', 3);
+  await s.exit(0);
+  assert.deepEqual(r.messages(), [], 'held during the turn');
+  await r.idle();
+  const [text, ...more] = r.messages();
+  assert.deepEqual(more, []);
+  assert.match(text, /has ended: exited \(code 0\)[^]*\nExit code 3, /);
+});

@@ -631,6 +631,20 @@ describe('TerminalPane', () => {
       expect(stopped()).toEqual([[`api/sessions/${pane.sessionId}/observers/sess-b`, 'DELETE']]);
     });
 
+    // Invariant: a stop that got no answer is told as failed, naming who may still be observing.
+    test.each([
+      ['timeout', new DOMException('timed out', 'TimeoutError')],
+      ['broken connection', new TypeError('Failed to fetch')],
+    ])('a stop with no answer is told to the user: %s', async (_, error) => {
+      fetchMock.mockRejectedValue(error);
+      const onProblem = vi.fn();
+      await attach([{ ...BUILD, paused: true }], { onProblem });
+      fireEvent.click(within(banners()[0]).getByRole('button', { name: 'Stop observing' }));
+      await waitFor(() => expect(onProblem).toHaveBeenCalledTimes(1));
+      const { container } = render(<>{onProblem.mock.calls[0][0]}</>);
+      expect(container.querySelector('bdi')!.textContent).toBe(BUILD.label);
+    });
+
     test('a failed stop is told to the user', async () => {
       fetchMock.mockResolvedValue(new Response(JSON.stringify({ code: 'OBSERVER_UNKNOWN', error: 'no' }), { status: 404 }));
       const onProblem = vi.fn();

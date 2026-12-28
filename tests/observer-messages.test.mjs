@@ -101,6 +101,17 @@ test('long lists of exit codes and full-screen programs are bounded', () => {
   assert.ok(text.length < 4 * RECENT_MAX_CHARS, String(text.length));
 });
 
+// Invariant: past the cap the newest commands are the ones listed; the earlier ones are counted with their positions, not listed.
+test('a message over the cap lists the newest commands and names the earlier ones as left out', () => {
+  const session = shell('x'.repeat(10));
+  const n = REPORT_ITEMS_MAX + 3;
+  // Each command's exit code is its place in the order, so the listed ones can be told apart.
+  const commands = Array.from({ length: n }, (_, i) => ({ exitCode: i, from: i, to: i + 1 }));
+  const { text } = newsBlock({ session, gaps: [], commands });
+  assert.deepEqual([...text.matchAll(/^Exit code (\d+),/gm)].map((m) => Number(m[1])), commands.slice(3).map((c) => c.exitCode));
+  assert.match(text, /^Exit codes of 3 earlier commands left out, at positions 0 to 3\.$/m);
+});
+
 test('every ending has its block', () => {
   const session = shell('left\n', { state: { kind: 'exited', code: 0, signal: null } });
   const ending = { session, gaps: [[0, 5]], commands: [], position: 0, closed: false };
