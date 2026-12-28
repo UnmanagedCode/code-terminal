@@ -120,12 +120,29 @@ test('consume, peek, skip and the screen: what is told and what is consumed', as
     const s = r.shell('s1', { marks: false });
     r.observe(s, { wake: 'output', quietMs: 100 });
     const from = s.end;
-    await s.print('0123456789\n');
+    await s.print(`${fields.fullScreen ? '\x1b[?1049h' : ''}0123456789\n`);
     r.observers.delivered(readSeen(s, { from, position: s.end, ...fields }), shown(from, s.end));
     assert.equal(r.observers.held('obs', 's1').from, { end: s.end, from, 'from+4': from + 4 }[upTo], name);
     await r.idle();
     await r.advance(100);
     assert.equal(r.messages().length, told ? 0 : 1, name);
+  }
+});
+
+// Invariant: a full-screen view covers only what was printed since the program went full-screen: what came before stays held and is reported.
+test('a full-screen result does not cover what was printed before the switch', async () => {
+  for (const fields of [{ view: 'screen' }, { kind: 'own', reason: 'quiet', view: 'screen' }]) {
+    const r = rig();
+    const s = r.shell('s1', { marks: false });
+    r.observe(s, { wake: 'output', quietMs: 100 });
+    await s.print('FATAL: disk\n\x1b[?1049heditor');
+    r.observers.delivered(readSeen(s, { ...fields, fullScreen: true, from: null, position: s.end }), []);
+    assert.equal(r.observers.held('obs', 's1').from, 0, fields.kind);
+    await r.idle();
+    await r.advance(100);
+    const [text] = r.messages();
+    assert.match(text, /Positions 0 to 12:\n---\nFATAL: disk\n/, fields.kind);
+    assert.doesNotMatch(text, /editor/);
   }
 });
 

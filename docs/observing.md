@@ -25,13 +25,13 @@ Each observation holds two sets of positions, starting at the end of the output 
 | Event | `read` gains | `told` gains |
 |---|---|---|
 | News delivered | the ranges shown whole, or the tail shown | everything up to where the news ends |
-| Full-screen screen in a message, uncut | everything up to its position | the same |
+| Full-screen screen in a message, uncut | from where its program went full-screen to its position | the same |
 | `read_shell` `consume`, output | what was returned (a text view: the tail shown) | the whole range |
-| `read_shell` `consume`, uncut screen of a full-screen program | everything up to `position` | the same |
+| `read_shell` `consume`, uncut screen of a full-screen program | from where its program went full-screen to `position` | the same |
 | `read_shell`, screen without a full-screen program | nothing: a screen cannot be mapped to positions | nothing |
 | `read_shell` `peek` | nothing | what `consume` would |
 | `read_shell` `skip` | everything up to `until` or now | the same |
-| Own `type_shell` / `wait_shell` | as `read_shell` `consume` | from where its output starts to `position`, or all up to `position` for a screen |
+| Own `type_shell` / `wait_shell` | as `read_shell` `consume` | from where its output starts to `position`; for a screen, from where its program went full-screen |
 | Buffer-full notice | nothing | nothing |
 
 - A tool's answer counts only when cc did not hang up on the call.
@@ -46,7 +46,9 @@ Sent with cc's `send_prompt`, marked as the plugin's (`lib/observerPost.js`, tex
 - **When:** while the session is idle. News during a turn comes as one message after it.
 - **The buffer-full notice** is sent alone, once per pause, also during a turn when the session's model takes a message then (cc's `resolveMidTurnSteering`).
 - **Long output:** over `RECENT_MAX_CHARS`, the message holds the last lines (`REPORT_TAIL_CHARS`) and the ranges it left out, which stay unconsumed.
-- **Full-screen program:** the screen, not the output's fragments.
+- **Full-screen program:** the screen, not the output's fragments. The screen covers only what was printed since the program went full-screen (`OutputLog.screenFrom`); what was printed before is reported as output, in the same message.
+- **After a full-screen program quit,** what it printed is named by its positions, not quoted: it is told but not consumed, unless a screen covered it.
+- **Long lists** (exit codes, full-screen programs, ranges left out) name at most `REPORT_ITEMS_MAX` and count the earlier ones.
 - **Failed sends:** nothing is consumed or told. It is built and sent again after `RETRY_MS` or at the next change of the session list. A send whose outcome is unknown is repeated too, so one message can arrive twice; its positions show that.
 
 ## The pause
@@ -78,5 +80,5 @@ While a shell is observed, its output log keeps the last `OBSERVED_MAX_CHARS` ch
 
 - A paused terminal stops the program: a dev server stops answering, an SSH session may time out. A stuck or usage-limited observer causes this until it is stopped.
 - With `wake: commands`, a program that keeps running fills the buffer without waking the observer until the notice.
-- In a full-screen program nothing printed is missed, but that text is fragments, and of the screen only the current one is shown.
+- What a full-screen program printed is fragments: of its screens only the current one is shown. The fragments stay unconsumed, and count against the buffer until they are read or skipped.
 - When the observer is a worker session, every wake is a turn, and its end also wakes its conductor.

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { REPORT_TAIL_CHARS, endedBlock, newsBlock, screenNews } from '../lib/observerMessages.js';
+import { REPORT_ITEMS_MAX, REPORT_TAIL_CHARS, endedBlock, newsBlock, screenNews } from '../lib/observerMessages.js';
 import { OutputLog } from '../lib/outputLog.js';
 import { RECENT_MAX_CHARS } from '../lib/toolViews.js';
 
@@ -60,13 +60,44 @@ test('finished commands come with their exit codes and ranges', () => {
 });
 
 test('a full-screen program is its screen, consumed only when it is whole', () => {
-  const session = shell('');
+  const session = shell('\x1b[?1049hfrags');
   const screen = { text: 'top\nrow', scrollback: 0 };
-  assert.deepEqual(screenNews({ session, screen, position: 7 }), {
-    text: 'Shell `abcd`, running: full-screen program. Its screen at position 7:\n---\ntop\nrow', shown: [[0, 7]],
+  const view = { session, screen, from: 0, position: 5, gaps: [] };
+  assert.deepEqual(screenNews(view), {
+    text: 'Shell `abcd`, running: full-screen program. Its screen at position 5:\n---\ntop\nrow', shown: [[0, 5]],
   });
   const large = { text: Array.from({ length: 400 }, (_, i) => `${i}`.padEnd(80, '.')).join('\n'), scrollback: 0 };
-  assert.deepEqual(screenNews({ session, screen: large, position: 7 }).shown, []);
+  assert.deepEqual(screenNews({ ...view, screen: large }).shown, []);
+});
+
+// Invariant: a screen covers only what was printed since its program went full-screen; what came before is shown with it.
+test('output printed before the switch comes with the screen', () => {
+  const session = shell('FATAL\n\x1b[?1049hfrags');
+  const from = session.output.screenFrom(session.output.end);
+  assert.equal(from, 6);
+  assert.deepEqual(screenNews({ session, screen: { text: 'editor', scrollback: 0 }, from, position: 11, gaps: [[0, from]] }), {
+    text: 'Shell `abcd`, running: full-screen program.\nPositions 0 to 6:\n---\nFATAL\n\nIts screen at position 11:\n---\neditor', shown: [[0, 6], [6, 11]],
+  });
+});
+
+// Invariant: what a full-screen program printed is named by its range, never shown as output, and not consumed.
+test('a finished full-screen program is named, not quoted', () => {
+  const session = shell('before\n\x1b[?1049hfrags\x1b[?1049lafter\n');
+  const { text, shown } = newsBlock({ session, gaps: [[0, session.output.end]], commands: [] });
+  assert.equal(text, 'Shell `abcd`, running: new output.\nPositions 0 to 7:\n---\nbefore\n\nPositions 7 to 12: a full-screen program ran.\nPositions 12 to 18:\n---\nafter\n');
+  assert.deepEqual(shown, [[0, 7], [12, 18]]);
+  // What a screen already covered is in no gap, so only the rest is named.
+  assert.match(newsBlock({ session, gaps: [[9, session.output.end]], commands: [] }).text, /\nPositions 9 to 12: a full-screen program ran\.\n/);
+});
+
+// Invariant: no list in a report grows with the output: it says what it left out, and between which positions.
+test('long lists of exit codes and full-screen programs are bounded', () => {
+  const session = shell('a\n\x1b[?1049hx\x1b[?1049l'.repeat(3000));
+  const commands = Array.from({ length: 3000 }, (_, i) => ({ exitCode: 0, from: i * 3, to: i * 3 + 3 }));
+  const { text } = newsBlock({ session, gaps: [[0, session.output.end]], commands });
+  assert.ok(text.includes(`Exit codes of ${3000 - REPORT_ITEMS_MAX} earlier commands left out, at positions 0 to ${(3000 - REPORT_ITEMS_MAX) * 3}.`), text.slice(0, 500));
+  assert.ok(text.includes(`${3000 - REPORT_ITEMS_MAX} full-screen programs ran between positions 2 and `), text.slice(0, 5000));
+  assert.ok(text.length < 4 * RECENT_MAX_CHARS, String(text.length));
 });
 
 test('every ending has its block', () => {
