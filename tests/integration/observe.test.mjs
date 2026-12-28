@@ -239,6 +239,19 @@ test('a paused flood resumes when it is skipped, stopped or its observer ends', 
 // A file a program in the shell writes: what shows that a key reached it while its output is not read.
 const marker = (name) => path.join(scratch.tmp, name);
 const written = (file) => until(() => fs.existsSync(file) && fs.readFileSync(file, 'utf8'), 15_000, `${file} to be written`);
+// Resolves once the process named in `pidFile` has written nothing for a while: every buffer on the way is full, so the
+// terminal helper is held by its output. `paused` alone is reported before that.
+async function blocked(pidFile) {
+  const pid = (await written(pidFile)).trim();
+  const wrote = () => /^wchar: (\d+)$/m.exec(fs.readFileSync(`/proc/${pid}/io`, 'utf8'))[1];
+  let last = wrote();
+  let since = Date.now();
+  await until(() => {
+    const now = wrote();
+    if (now !== last) [last, since] = [now, Date.now()];
+    return Date.now() - since >= 1000;
+  }, 120_000, 'the program to block on its output');
+}
 
 // Invariant: a key typed to a paused program reaches it during the pause.
 // A plain `read`: one that changes the terminal's mode can wait for output that is not read.
@@ -247,8 +260,10 @@ test('a key typed during a pause reaches the program', { ...opts, timeout: 600_0
   const shell = await userShell();
   await observe(agent, shell);
   const file = marker(`key-${shell}`);
-  await type(shell, `bash -c 'seq ${ENDLESS} & read -r key; echo "got $key" > ${file}; kill $!'\r`);
+  const pid = marker(`key-pid-${shell}`);
+  await type(shell, `bash -c 'seq ${ENDLESS} & echo $! > ${pid}; read -r key; echo "got $key" > ${file}; kill $!'\r`);
   await paused(shell);
+  await blocked(pid);
   assert.ok(!fs.existsSync(file));
   await type(shell, 'q\r');
   assert.equal(await written(file), 'got q\n');
@@ -263,8 +278,11 @@ test('Ctrl+C ends a paused flood during the pause, and every number printed befo
   let since = await observe(agent, shell);
   await agent.hold(HOLD.long);
   const file = marker(`int-${shell}`);
-  await type(shell, `bash -c 'trap "echo stopped > ${file}; exit 130" INT; seq ${ENDLESS}; echo DONE-$((1+1))'\r`);
+  const pid = marker(`int-pid-${shell}`);
+  // A subshell that becomes `seq`, so that its pid can be told and Ctrl+C still ends it.
+  await type(shell, `bash -c 'trap "echo stopped > ${file}; exit 130" INT; (echo $BASHPID > ${pid}; exec seq ${ENDLESS}); echo DONE-$((1+1))'\r`);
   await paused(shell);
+  await blocked(pid);
   await type(shell, '\x03');
   assert.equal(await written(file), 'stopped\n');
   assert.deepEqual((await observersOf(shell)).map((o) => o.paused), [true], 'the program ended during the pause');
