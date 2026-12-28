@@ -7,6 +7,13 @@ import net from 'node:net';
 import { WebSocketServer } from 'ws';
 
 const PLUGIN_PREFIX = '/plugins/code-terminal/';
+// What a plugin backend passes `send_prompt`. cc refuses an argument its schema does not name, and a `plugin` that is
+// no plugin id.
+const SEND_ARGS = {
+  sessionId: (v) => typeof v === 'string',
+  text: (v) => typeof v === 'string',
+  plugin: (v) => typeof v === 'string' && v.length <= 40 && /^[a-z][a-z0-9-]*$/.test(v),
+};
 const pluginPath = (url) => url.slice(PLUGIN_PREFIX.length - 1);
 
 export async function startFakeCc({ projects = [], instances = [], exec, terminal } = {}) {
@@ -64,6 +71,8 @@ export async function startFakeCc({ projects = [], instances = [], exec, termina
       for await (const c of req) chunks.push(c);
       const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
       fake.sends.push(body);
+      const bad = Object.keys(body).find((k) => !SEND_ARGS[k]?.(body[k]));
+      if (bad) return send(400, { ok: false, code: 'ARGS_INVALID', reason: `send_prompt takes no such '${bad}'` });
       const r = await fake.send(body);
       return r === 'hang' ? undefined : send(r.status, r.body);
     }
