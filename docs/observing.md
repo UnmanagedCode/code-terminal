@@ -61,7 +61,7 @@ While a shell is observed, its output log keeps the last `OBSERVED_MAX_CHARS` ch
 
 - An observer whose unconsumed output reaches `OBSERVED_MAX_CHARS` pauses the terminal, until it has consumed all of it or stops observing. Each observer's own buffer decides.
 - **What a pause does:** the backend stops reading cc's terminal. A program that keeps printing stops once the buffers on the way are full.
-- **Keys reach the program during a pause**, Ctrl+C included. This needs a cc, and for a remote System a code-system, with the fixed terminal helper. After a paste of more than about 64 KiB during a pause, later keys wait until it resumes.
+- **Keys reach the program during a pause**, Ctrl+C included. This needs a cc, and for a remote System a code-system, whose terminal helper reads input while its output is not being read. After a paste of more than about 64 KiB during a pause, later keys wait until it resumes.
 - **The notice is sent once per pause.** An observer that does nothing after it gets no further message, and the terminal stays paused until the observer has consumed the output or the user stops it.
 - **The observer's** own `type_shell` and `wait_shell` end with `reason: paused`. Another caller's `quiet` wait can end during the pause, since a paused terminal is silent.
 - The page shows it, with a button that [stops the observing](features.md#who-observes-a-shell).
