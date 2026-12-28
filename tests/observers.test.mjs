@@ -4,7 +4,7 @@ import { FIRST_PROMPT_MS } from '../lib/commandTracker.js';
 import { BUSY_REPORT_MS } from '../lib/observers.js';
 import { LOG_MAX_CHARS } from '../lib/outputLog.js';
 import { QUIET_SETTLED_MS } from '../lib/shellType.js';
-import { PROMPT, newOutput, readSeen, rig } from './observerRig.mjs';
+import { PROMPT, namedRanges, newOutput, readSeen, rig } from './observerRig.mjs';
 
 const lines = (n) => Array.from({ length: n }, (_, i) => `line ${i}\n`).join('');
 const paused = (r, s, id = 'obs') => [r.observers.paused(id, s.session.id), s.upstream.paused];
@@ -523,7 +523,7 @@ test('a message holds no output and consumes none, whatever its news', async () 
     // [name, wake, what happens, what the message says]
     ['commands', 'commands', (s) => s.run(PRINTED), /1 command finished\./],
     ['output', 'output', (s) => s.print(PRINTED), /: new output at positions /],
-    ['full screen', 'output', (s) => s.print(`${PRINTED}\x1b[?1049h${PRINTED}`), /returns its screen\./],
+    ['full screen', 'output', (s) => s.print(`${PRINTED}\x1b[?1049h${PRINTED}`), /returns its screen while it shows\./],
     ['notice', 'output', (s) => s.print(PRINTED.repeat(100)), /is full/],
     ['exit', 'commands', async (s) => { await s.run(PRINTED, 2); await s.exit(1); }, /has ended: exited \(code 1\)/],
     ['closed', 'commands', async (s) => { await s.run(PRINTED, 2); s.kill(); }, /It was closed/],
@@ -604,12 +604,13 @@ test('a showing full-screen program leads to the screen hint', async () => {
     assert.deepEqual(more, []);
     return text.slice(text.indexOf('\n\n') + 2);
   };
-  const hint = () => `Shell \`s1\`: a full-screen program has new output, up to position ${s.end}. read_shell without since returns its screen.`;
+  const hint = (from) => `Shell \`s1\`: a full-screen program has new output at positions ${from} to ${s.end}. That reads as fragments: read_shell without since returns its screen while it shows.`;
 
   await s.print('before\n\x1b[?1049heditor');
-  assert.equal(await news(), `${hint()}\nNew output before it: positions 0 to 7.`);
+  assert.equal(await news(), `${hint(7)}\nNew output before it: positions 0 to 7.`);
+  const told = s.end;
   await s.print(' more');
-  assert.equal(await news(), hint(), 'what was told is not named again');
+  assert.equal(await news(), hint(told), 'what was told is not named again');
 
   await s.print(' seen');
   await r.turn();
@@ -636,5 +637,40 @@ test('an ending names positions only while they can be read', async () => {
       assert.match(text, /It was closed: output you have not read is gone\.$/);
       assert.doesNotMatch(text, /new output/i);
     } else assert.match(newOutput(s, text), /built\n[^]*left over\n$/);
+  }
+});
+
+// Invariant: a message names all it marks as told, so reading what messages named leaves nothing held, also when
+// the full-screen program it told of is gone or replaced by the first read.
+test('the output of a showing full-screen program can be read by the named positions after it is gone', async () => {
+  for (const [name, meanwhile] of [
+    ['it quit', (s) => s.print('\x1b[?1049lafter\n')],
+    // The next prompt of a command ends the screen it left.
+    ['it crashed', (s) => s.print(`\x1b]7717;42;P;137;0\x07${PROMPT}`)],
+    ['another started', (s) => s.print('\x1b[?1049l\x1b[?1049hsecond')],
+  ]) {
+    const r = rig();
+    const s = r.shell();
+    const from = s.end;
+    r.observe(s, { wake: 'output', quietMs: 100 });
+    await r.idle();
+    const sent = async () => {
+      await r.advance(100);
+      const [text, ...more] = r.messages();
+      assert.deepEqual(more, [], name);
+      return text;
+    };
+    await s.print('before\n\x1b[?1049heditor');
+    const first = await sent();
+    assert.equal(newOutput(s, first), s.text(from), name);
+    const told = s.end;
+    await meanwhile(s);
+    const second = await sent();
+    assert.equal(newOutput(s, second), s.text(told), name);
+    await r.turn();
+    for (const [a, b] of [first, second].flatMap((m) => namedRanges('s1', m))) {
+      await r.observers.delivered(readSeen(s, { from: a, position: b }), [[a, b]]);
+    }
+    assert.equal(r.observers.held('obs', 's1').from, s.end, name);
   }
 });

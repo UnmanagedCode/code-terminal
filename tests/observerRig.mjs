@@ -102,12 +102,12 @@ export function rig({ maxChars = 1000 } = {}) {
 export function namedRanges(id, message) {
   const block = message.split('\n\n').find((b) => b.startsWith(`Shell \`${id}\``));
   assert.ok(block, `no block of ${id} in: ${message}`);
-  const lists = block.matchAll(/(?:^All new output:|^New output before it:|: new output at) positions ([^.]*)\./gm);
+  const lists = block.matchAll(/(?:^All new output:|^New output before it:|: new output at|: a full-screen program has new output at) positions ([^.]*)\./gm);
   return [...lists].flatMap(([, list]) => [...list.matchAll(/(\d+) to (\d+)/g)].map(([, from, to]) => [Number(from), Number(to)]));
 }
 
-// The text at those ranges: what the reader of the message gets from `read_shell`.
-export const newOutput = (s, message) => namedRanges(s.session.id, message).map(([from, to]) => {
+// The text at those ranges, in position order: what the reader of the message gets from `read_shell`.
+export const newOutput = (s, message) => namedRanges(s.session.id, message).sort(([a], [b]) => a - b).map(([from, to]) => {
   const { text, missed } = s.session.output.read(from, to);
   assert.equal(missed, false, `${from} to ${to} is gone`);
   return text;

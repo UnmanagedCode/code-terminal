@@ -32,10 +32,10 @@ test('finished commands come with their exit codes, their ranges and all new out
 });
 
 test('a full-screen program that shows is its screen, with the output before it when there is some', () => {
-  const session = shell('FATAL\n\x1b[?1049hfrags');
-  const hint = 'Shell `abcd`: a full-screen program has new output, up to position 11. read_shell without since returns its screen.';
-  assert.equal(newsBlock({ session, gaps: [], commands: [], screenAt: 11 }), hint);
-  assert.equal(newsBlock({ session, gaps: [[0, 6]], commands: [], screenAt: 11 }), `${hint}\nNew output before it: positions 0 to 6.`);
+  const session = shell('FATAL\n\x1b[?1049hfrags', { name: 'dev server' });
+  const hint = (at) => `Shell \`abcd\` (dev server): a full-screen program has new output at positions ${at}. That reads as fragments: read_shell without since returns its screen while it shows.`;
+  assert.equal(newsBlock({ session, gaps: [], commands: [], screenGaps: [[6, 11]] }), hint('6 to 11'));
+  assert.equal(newsBlock({ session, gaps: [[0, 6]], commands: [], screenGaps: [[6, 11]] }), `${hint('6 to 11')}\nNew output before it: positions 0 to 6.`);
 });
 
 // Invariant: a list of ranges says so when a full-screen program printed part of it, after a quit and after a crash, and not otherwise.
@@ -66,6 +66,8 @@ test('long lists of exit codes and ranges are bounded', () => {
   assert.match(text, /^Exit codes of 3 earlier commands left out, at positions 0 to 3\.$/m);
   const listed = gaps.slice(3).map(([from, to]) => `${from} to ${to}`).join(', ');
   assert.ok(text.endsWith(`\nAll new output: positions 0 to 25 (in part), ${listed}.`), text);
+  const screen = newsBlock({ session, gaps: [], commands: [], screenGaps: gaps });
+  assert.ok(screen.includes(`: a full-screen program has new output at positions 0 to 25 (in part), ${listed}. That reads`), screen);
 });
 
 test('every ending has its block', () => {
