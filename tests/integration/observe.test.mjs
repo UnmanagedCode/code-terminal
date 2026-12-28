@@ -194,8 +194,17 @@ test('a flood pauses the terminal, and reading in pieces gives every number exac
 test('a paused flood resumes when it is skipped, stopped or its observer ends', { ...opts, timeout: 600_000 }, async () => {
   const ways = {
     skip: async (agent, shell) => {
-      const r = await agent.use('read_shell', { shell, mode: 'skip' });
-      assert.ok(r.skipped > 0, JSON.stringify(r));
+      const skip = async () => {
+        const r = await agent.use('read_shell', { shell, mode: 'skip' });
+        assert.ok(r.skipped > 0, JSON.stringify(r));
+      };
+      // The notice starts a turn of its own; once it is over, an answer to this session reaches no turn and counts nothing.
+      await agent.message([shell, 'is full']);
+      await agent.idle();
+      await skip();
+      assert.ok((await observersOf(shell)).some((o) => o.paused), 'a skip by an idle session resumed the terminal');
+      await agent.hold(HOLD.short);
+      await skip();
     },
     stop: async (agent, shell) => assert.equal((await pluginApi(scratch, 'DELETE', `api/sessions/${shell}/observers/${agent.sessionId}`)).status, 204),
     end: (agent) => agent.end(),
