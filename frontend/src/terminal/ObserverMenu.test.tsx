@@ -43,4 +43,33 @@ describe('ObserverMenu', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'Stop observing' }));
     expect(onFocusTerminal).toHaveBeenCalledTimes(1);
   });
+
+  // Invariant: a tap that did not take focus from the terminal never gives it focus, so no soft keyboard opens.
+  test('stopping the only observer after a tap from elsewhere leaves the terminal alone', () => {
+    const onFocusTerminal = vi.fn();
+    render(<ObserverMenu observers={[observer('a')]} onStop={() => {}} onFocusTerminal={onFocusTerminal} />);
+    const button = screen.getByRole('button', { name: /^Observed by / });
+    fireEvent.pointerDown(button);
+    fireEvent.click(button, { detail: 1 });
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Stop observing' }), { detail: 1 });
+    expect(onFocusTerminal).not.toHaveBeenCalled();
+  });
+
+  // Invariant: an open menu keeps focus when the focused row's observer goes.
+  test('focus stays in the menu when the focused row disappears', () => {
+    const { rerender } = render(<ObserverMenu observers={[observer('a'), observer('b')]} onStop={() => {}} onFocusTerminal={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: /^Observed by / }));
+    screen.getAllByRole('menuitem')[1].focus();
+    rerender(<ObserverMenu observers={[observer('a')]} onStop={() => {}} onFocusTerminal={() => {}} />);
+    expect(document.activeElement).toBe(screen.getByRole('menuitem'));
+  });
+
+  // Invariant: focus in a menu that goes with its last observer moves to the terminal.
+  test('the menu going away with focus in it hands focus to the terminal', () => {
+    const onFocusTerminal = vi.fn();
+    const { unmount } = render(<ObserverMenu observers={[observer('a')]} onStop={() => {}} onFocusTerminal={onFocusTerminal} />);
+    fireEvent.click(screen.getByRole('button', { name: /^Observed by / }));
+    unmount();
+    expect(onFocusTerminal).toHaveBeenCalledTimes(1);
+  });
 });

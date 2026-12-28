@@ -580,6 +580,27 @@ describe('TerminalPane', () => {
       expect(stopped()).toEqual([[`api/sessions/${pane.sessionId}/observers/sess-a`, 'DELETE']]);
     });
 
+    // Invariant: with several banners each button says which observer it stops.
+    test('each banner\'s button is described by its banner', async () => {
+      await attach([{ ...BUILD, paused: true }, { ...DOCS, paused: true }]);
+      const described = banners().map((b) => document.getElementById(within(b).getByRole('button').getAttribute('aria-describedby')!)!.querySelector('bdi')!.textContent);
+      expect(described).toEqual(['fix login', 'write docs']);
+    });
+
+    // Invariant: a press that did not take focus from the terminal gives it none.
+    test.each([
+      ['a tap from elsewhere', 1, false],
+      ['the keyboard', 0, true],
+    ])('a banner\'s button pressed by %s focuses the terminal: %#', async (_, detail, focuses) => {
+      gone();
+      await attach([{ ...BUILD, paused: true }]);
+      (document.activeElement as HTMLElement).blur();
+      const stop = within(banners()[0]).getByRole('button', { name: 'Stop observing' });
+      fireEvent.pointerDown(stop);
+      fireEvent.click(stop, { detail });
+      expect(!!document.activeElement?.closest('.pane-terminal')).toBe(focuses);
+    });
+
     test('no banner once the pane is not attached to a running shell', async () => {
       await attach([{ ...BUILD, paused: true }]);
       act(() => handlers!.onState({ kind: 'exited', code: 0, signal: null }));

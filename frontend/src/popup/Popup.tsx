@@ -36,6 +36,12 @@ export function Popup({ label, opener, className = '', onClose, children }: {
   const close = useRef(onClose);
   close.current = onClose;
 
+  // The item focus was last on, to tell when a change of the content removed it.
+  const focused = useRef<Element | null>(null);
+  useLayoutEffect(() => {
+    if (focused.current && !focused.current.isConnected && document.activeElement === document.body) items()[0]?.focus();
+  });
+
   const follow = useRef(() => {});
   follow.current = () => {
     const next = placeAt(opener, root.current!);
@@ -76,7 +82,7 @@ export function Popup({ label, opener, className = '', onClose, children }: {
   };
 
   return createPortal(
-    <div className={`menu ${className}`.trim()} role="menu" aria-label={label} ref={root} onKeyDown={onKeyDown} style={place}>{children}</div>,
+    <div className={`menu ${className}`.trim()} role="menu" aria-label={label} ref={root} onKeyDown={onKeyDown} onFocus={(e) => { focused.current = e.target; }} style={place}>{children}</div>,
     document.body,
   );
 }

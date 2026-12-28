@@ -1,5 +1,5 @@
 // Who observes one shell, and the menu that stops each of them.
-import { useId } from 'react';
+import { useId, useLayoutEffect, useRef } from 'react';
 import type { Observer } from '../api';
 import { BellIcon, PauseBadgeIcon } from '../icons';
 import { Popup } from '../popup/Popup';
@@ -13,7 +13,13 @@ type Props = {
 };
 
 export function ObserverMenu({ observers, onStop, onFocusTerminal }: Props) {
-  const { opener, close, buttonProps } = useMenuButton(onFocusTerminal);
+  const { opener, close, returnsToTerminal, buttonProps } = useMenuButton(onFocusTerminal);
+  // The last observer can end by itself while its menu is open: the button and the menu go together.
+  const gone = useRef(() => {});
+  gone.current = () => {
+    if (document.activeElement?.closest('.observers-menu') && returnsToTerminal()) onFocusTerminal();
+  };
+  useLayoutEffect(() => () => gone.current(), []);
   const id = useId();
   const paused = observers.some((o) => o.paused);
   const only = observers.length === 1 ? observers[0] : null;
@@ -30,7 +36,7 @@ export function ObserverMenu({ observers, onStop, onFocusTerminal }: Props) {
         </span>
       </button>
       {opener && (
-        <Popup label="Observers" opener={opener} className="access-menu" onClose={close}>
+        <Popup label="Observers" opener={opener} className="access-menu observers-menu" onClose={close}>
           <p className="menu-title" aria-hidden="true">Observers</p>
           {observers.map((o) => (
             <div key={o.id} className="observer-row">
@@ -41,8 +47,11 @@ export function ObserverMenu({ observers, onStop, onFocusTerminal }: Props) {
               <button type="button" role="menuitem" className="menu-item observer-stop" aria-describedby={`${id}-${o.id}`}
                 onClick={() => {
                   // With the last one the button goes, so focus cannot return to it.
-                  close(observers.length > 1);
-                  if (observers.length === 1) onFocusTerminal();
+                  if (observers.length > 1) close(true);
+                  else {
+                    if (returnsToTerminal()) onFocusTerminal();
+                    close(false);
+                  }
                   onStop(o);
                 }}>Stop observing</button>
             </div>

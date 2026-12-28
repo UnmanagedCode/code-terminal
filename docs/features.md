@@ -58,7 +58,7 @@
 
 - Header: the program's title (as text) or else the tab's label, after the [mark and name](#shells-agents-opened) of a shell an agent opened; the [access switch](#the-access-switch); and three buttons: **Split side by side**, **Split stacked**, **Close shell**.
 - A split opens a new shell in the tab's checkout. **Close** kills the shell (after asking, when it runs and an agent opened it); its sibling takes the space and focus moves there.
-- A narrow header shortens the name first, then drops words and at last the split buttons (sooner in an observed shell); the mark, the [observers' button](#who-observes-a-shell), the switch and **Close shell** always stay. Its height never changes, so nothing in it resizes the program.
+- A narrow header shortens the name first, then drops words and at last the split buttons (sooner in an observed shell); the [observers' button](#who-observes-a-shell), the switch and **Close shell** always stay, and so does the mark except in the very narrowest observed header. With both the observers' button and the [hint](#the-access-switch) that agents cannot type, long labels give way at wider headers and the hint goes earlier. Its height never changes, so nothing in it resizes the program.
 - Dividers drag with the pointer, or move with the arrow keys when focused; ratios are clamped so no pane vanishes.
 - The terminal's size follows the pane: every resize reaches the program (`stty size` matches the pane).
 
@@ -112,7 +112,7 @@ cc agents can open shells and work in them with you, and can use your own shells
 An agent can ask to be [told what happens in a shell](observing.md).
 
 - While one does, the pane's header has a button with a bell: **Observed by** and the session's name, or how many observe; a narrow header shows the number only. Its menu lists them, each with **Stop observing**, which ends that agent's observing at once; the agent is told.
-- When an agent falls far behind a flood of output, the terminal pauses for it: a pause badge sits on the button, and a banner under the terminal reads **Paused: waiting for … to read the output.** A program that keeps printing stops, and keys may wait until it resumes; **Stop observing** resumes it.
+- When an agent falls far behind a flood of output, the terminal pauses for it: a pause badge sits on the button, and a banner under the terminal reads **Paused: waiting for … to read the output.** A program that keeps printing stops, and keys may wait until it resumes; **Stop observing** resumes it. In a pane too small for the banners, they scroll within it.
 - The terminal goes on by itself once the agent has read the output.
 
 ### Links to a shell

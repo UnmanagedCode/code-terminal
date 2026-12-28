@@ -17,6 +17,7 @@ A cc session that observes a shell is sent a message when something happens ther
 
 - After the observer's own `type_shell` or `wait_shell` ended with `command`, output within `QUIET_SETTLED_MS` is the shell's next prompt and does not wake it. It is in the next message.
 - Echo is output: with `output`, a user who stops halfway through a line can wake the observer.
+- Changing `wake` to `output` can wake the observer at once with output it was not told about, the prompt included.
 
 ## Consumed and told
 
@@ -60,6 +61,7 @@ While a shell is observed, its output log keeps the last `OBSERVED_MAX_CHARS` ch
 - An observer whose unconsumed output reaches `OBSERVED_MAX_CHARS` pauses the terminal, until it has consumed all of it or stops observing. Each observer's own buffer decides.
 - **What a pause does:** the backend stops reading cc's terminal. A program that keeps printing stops once the buffers on the way are full.
 - **Keys during a pause** may wait until it resumes: input waits while the program is blocked on output. A program that printed its last output into those buffers and went quiet gets them at once.
+- **The notice is sent once per pause.** An observer that does nothing after it gets no further message, and the terminal stays paused until the observer has consumed the output or the user stops it.
 - **The observer's** own `type_shell` and `wait_shell` end with `reason: paused`. Another caller's `quiet` wait can end during the pause, since a paused terminal is silent.
 - The page shows it, with a button that [stops the observing](features.md#who-observes-a-shell).
 
@@ -82,6 +84,7 @@ While a shell is observed, its output log keeps the last `OBSERVED_MAX_CHARS` ch
 ## Accepted consequences
 
 - A paused terminal stops a program that keeps printing: a dev server stops answering, an SSH session may time out. A stuck or usage-limited observer causes this until it is stopped.
+- Redrawn lines (progress bars, some REPL prompts) arrive once per redraw.
 - With `wake: commands`, a program that keeps running fills the buffer without waking the observer until the notice.
 - What a full-screen program printed is fragments: of its screens only the current one is shown. The fragments stay unconsumed, and count against the buffer until they are read or skipped.
 - When the observer is a worker session, every wake is a turn, and its end also wakes its conductor.

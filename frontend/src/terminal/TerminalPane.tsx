@@ -1,6 +1,6 @@
 // One pane: an xterm.js terminal attached to a backend session, its header, and
 // the session's state with Restart once it is over.
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
@@ -16,6 +16,7 @@ import { ExtraKeys } from './ExtraKeysBar';
 import { keySequence, Modifiers, type ExtraKeyId } from './extraKeys';
 import { watchKeyPresses } from './keyPresses';
 import { attachClipboardKeys } from './keys';
+import { terminalHasFocus } from '../popup/useMenuButton';
 import { activateLink, linkTip, type LinkTip } from './links';
 import { ObserverMenu } from './ObserverMenu';
 import { PaneHeader } from './PaneHeader';
@@ -278,6 +279,10 @@ export function TerminalPane({ checkout, pane, listed, listedAt, focused, onFocu
   // Who the terminal is paused for; told only while the pane is attached to a running shell.
   const paused = heardObservers && state.kind === 'running' ? heardObservers.filter((o) => o.paused) : [];
 
+  const bannerId = useId();
+  // Whether the press on a banner's button took focus from the terminal.
+  const bannerFromTerminal = useRef(false);
+
   async function stopObserving(observer: Observer) {
     try {
       await stopObserver(pane.sessionId!, observer.id, AbortSignal.timeout(STOP_TIMEOUT_MS));
@@ -329,8 +334,14 @@ export function TerminalPane({ checkout, pane, listed, listedAt, focused, onFocu
           <div className="pane-banners">
             {paused.map((o) => (
               <div key={o.id} className="pane-state pane-state-paused" role="status">
-                <span><strong>Paused:</strong> waiting for <bdi>{o.label}</bdi> to read the output. Keys may wait until it resumes.</span>
-                <button type="button" className="button button-outline" onClick={() => { focusTerminal(); void stopObserving(o); }}>Stop observing</button>
+                <span id={`${bannerId}-${o.id}`}><strong>Paused:</strong> waiting for <bdi>{o.label}</bdi> to read the output. Keys may wait until it resumes.</span>
+                <button type="button" className="button button-outline" aria-describedby={`${bannerId}-${o.id}`}
+                  onPointerDown={() => { bannerFromTerminal.current = terminalHasFocus(); }}
+                  onClick={(e) => {
+                    // The button goes: the terminal gets focus back, or takes it from a keyboard user.
+                    if (e.detail === 0 || bannerFromTerminal.current) focusTerminal();
+                    void stopObserving(o);
+                  }}>Stop observing</button>
               </div>
             ))}
           </div>
