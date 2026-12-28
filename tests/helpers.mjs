@@ -75,7 +75,7 @@ export async function callTool(port, sessionId, tool, args = {}, { format = 'jso
 // A plugin on a fake cc with projects alpha (worktree feat) and beta, and sessions running there.
 // `argv`: the program in every spec, as bash and zsh have one; without it a shell reports no commands.
 // `use(session, tool, args)` resolves the tool's data, or its refusal as `{error, code, details?}`.
-export async function toolHarness({ log = quietLog, argv } = {}) {
+export async function toolHarness({ log = quietLog, argv, observedMaxChars } = {}) {
   const fake = await startFakeCc({
     projects: [projectRow('alpha'), projectRow('beta')],
     instances: [
@@ -85,7 +85,7 @@ export async function toolHarness({ log = quietLog, argv } = {}) {
   });
   fake.worktrees.alpha = [{ worktreeName: 'feat', createdAt: '2026-01-01T00:00:00.000Z' }];
   const shellLaunch = { specFor: async ({ project, worktree, cols, rows }) => ({ project, worktree, cols, rows, ...(argv ? { argv } : {}) }) };
-  const plugin = await startPlugin({ fake, shellLaunch, log });
+  const plugin = await startPlugin({ fake, shellLaunch, log, observedMaxChars });
   const use = async (session, tool, args, opts) => {
     const body = await callTool(plugin.port, session, tool, args, opts);
     return body.structured ?? body;
@@ -193,6 +193,9 @@ export class StubSocket extends EventEmitter {
   binaryOut() { return Buffer.concat(this.sent.filter((s) => s.binary).map((s) => s.data)); }
   textOut() { return this.sent.filter((s) => !s.binary).map((s) => JSON.parse(s.data)); }
 }
+
+// The observer registry of a shell nobody observes, as the tools ask it.
+export const noObservers = { observing: () => false, paused: () => false };
 
 // What the page sends when the user presses a key, before the bytes.
 export const KEY_MESSAGE = JSON.stringify({ type: 'key' });

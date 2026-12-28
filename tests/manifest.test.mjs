@@ -62,7 +62,7 @@ test('each way a command wait ends passes the outputSchema and has a text view',
   for (const why of ['unsupported', 'program-running', 'user-typed', 'other-input', 'not-started', 'full-screen']) assert.ok(reasons.includes(why), why);
   const seen = new Set();
   for (const untracked of reasons) {
-    const r = { ...base, reason: untracked ? 'untracked' : 'command', untracked };
+    const r = { ...base, held: null, reason: untracked ? 'untracked' : 'command', untracked };
     assert.deepEqual(schemaErrors(tool('wait_shell').outputSchema, r), [], untracked);
     const [first] = VIEWS.wait_shell(r).split('\n');
     assert.ok(first && !first.includes('undefined') && !seen.has(first), first);
@@ -76,23 +76,25 @@ test('each way a type_shell call ends passes the outputSchema and has a text vie
   const output = { view: 'output', text: 'out', from: 0, cursor: null, rows: null, scrollback: null, fullScreen: false };
   const base = { shell: 's', link: 'l', state: { kind: 'running', code: null, signal: null, error: null }, title: '', since: 0, position: 3, missed: false };
   const seen = new Set();
+  const full = { from: 1, to: 2 };
   for (const reason of properties.reason.enum) {
     // These are why a sequence stopped; a finished command or silence never is.
-    const stops = ['exit', 'timeout', 'user-typed', 'other-input', 'access'].includes(reason);
+    const stops = ['exit', 'timeout', 'user-typed', 'other-input', 'access', 'paused'].includes(reason);
     const only = ['user-typed', 'other-input', 'access'].includes(reason);
     for (const unsent of [...(only ? [] : [0]), ...(stops ? [2] : [])]) {
       for (const shows of [screen, output]) {
         for (const untracked of properties.untracked.enum) {
-          const r = { ...base, ...shows, reason, sent: 1, unsent, untracked, running: untracked === null, commands: reason === 'command' ? [{ exitCode: 0, output: 'a' }] : [] };
+          const r = { ...base, ...shows, reason, held: reason === 'paused' ? full : null, sent: 1, unsent, untracked, running: untracked === null, commands: reason === 'command' ? [{ exitCode: 0, output: 'a' }] : [] };
           assert.deepEqual(schemaErrors(tool('type_shell').outputSchema, r), [], reason);
           const text = VIEWS.type_shell(r);
           assert.doesNotMatch(text, /undefined|null/, reason);
+          assert.equal(text.includes('What you typed reaches the program when it resumes.'), reason === 'paused', reason);
           seen.add(text.split(' s: ')[0]);
         }
       }
     }
   }
-  assert.equal(seen.size, 4 + 5, 'each way has words of its own');
+  assert.equal(seen.size, 5 + 6, 'each way has words of its own');
 });
 
 test('every kind of result of every tool passes its outputSchema, and has a text view', async () => {

@@ -4,10 +4,10 @@ import { getEventListeners } from 'node:events';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Session } from '../lib/session.js';
-import { QUIET_RUNNING_MS, QUIET_SETTLED_MS, STEP_BUSY_MS, STEP_QUIET_MS } from '../lib/shellType.js';
+import { QUIET_RUNNING_MS, QUIET_SETTLED_MS, STEP_BUSY_MS, STEP_QUIET_MS, typeSteps } from '../lib/shellType.js';
 import { VIEWS } from '../lib/toolViews.js';
 import { createTools } from '../lib/tools.js';
-import { StubSocket, fakeClock, pressKeys, quietLog, turns } from './helpers.mjs';
+import { StubSocket, fakeClock, pressKeys, quietLog, turns, noObservers } from './helpers.mjs';
 
 const MARK = (body) => `\x1b]7717;42;${body}\x07`;
 const PROMPT = (status = 0, more = 0) => `${MARK(`P;${status};${more}`)}$ `;
@@ -23,7 +23,7 @@ function setup({ reportsCommands = true } = {}) {
   const page = new StubSocket();
   session.attach(page, {});
   const shells = new Map([[session.id, session]]);
-  const tools = createTools({ manager: { get: (id) => shells.get(id) }, callers: async () => ({ conductor: true, planMode: false }), clock });
+  const tools = createTools({ manager: { get: (id) => shells.get(id) }, callers: async () => ({ conductor: true, planMode: false }), clock, observers: noObservers });
   const s = {
     session, clock, page, shells, upstream,
     turns: () => turns(session),
@@ -33,7 +33,7 @@ function setup({ reportsCommands = true } = {}) {
     end: (code = 0) => upstream.emit('message', Buffer.from(JSON.stringify({ type: 'exit', code, signal: null })), false),
     // What was written to the shell, one entry per write.
     writes: () => upstream.sent.filter((m) => m.binary).map((m) => m.data.toString('utf8')),
-    call: (tool, args, opts) => tools.call(tool, { shell: session.id, ...args }, 'main', opts),
+    call: async (tool, args, opts) => (await tools.call(tool, { shell: session.id, ...args }, 'main', opts)).result,
     // Starts a call and lets it get as far as it can without time passing.
     async type(args, opts) {
       const w = { settled: false, result: null, error: null };
@@ -598,4 +598,21 @@ test('the result holds the output from the first step on, and the commands of al
   const r = w.result;
   assert.deepEqual([r.reason, r.commands], ['command', [{ exitCode: 1, output: 'one\n' }, { exitCode: 2, output: 'two\n' }]]);
   assert.deepEqual([r.view, r.from, r.text, r.position], ['output', 2, 'a\none\n$ b\ntwo\n$ ', s.session.output.end]);
+});
+
+// Invariant: once the terminal waits for the caller, no further step is typed; the first always is.
+test('a pause between steps stops the sequence, and a paused terminal still takes the first step', async () => {
+  for (const before of [false, true]) {
+    const s = await ready();
+    let paused = before;
+    const w = { done: typeSteps({ session: s.session, steps: ['one', 'two'].map((text) => ({ text, keys: [], quietMs: null })), timeoutMs: 10_000, admit() {}, paused: () => paused, clock: s.clock }) };
+    await s.turns();
+    assert.deepEqual(s.writes(), ['one']);
+    if (!before) {
+      paused = true;
+      s.session.setObservers([{ id: 'a', label: 'a', paused: true }]);
+    }
+    const r = await w.done;
+    assert.deepEqual([r.sent, r.unsent, r.reason, s.writes()], [1, 1, 'paused', ['one']], `paused before: ${before}`);
+  }
 });

@@ -13,7 +13,7 @@ import { Session } from '../lib/session.js';
 import { buildSpec } from '../lib/shellLaunch.js';
 import { waitForShell } from '../lib/shellWait.js';
 import { createTools } from '../lib/tools.js';
-import { StubSocket, pressKeys, quietLog, tmpDir, until } from './helpers.mjs';
+import { StubSocket, noObservers, pressKeys, quietLog, tmpDir, until } from './helpers.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SHELL_DIR = path.join(here, '..', 'shell');
@@ -133,8 +133,8 @@ export async function openShell(name, { home = makeHome(name, promptRc(name)), s
 // The tools on such a shell: `use(tool, args)` calls one, on its shell.
 export async function openTools(name, opts) {
   const s = await openShell(name, opts);
-  const tools = createTools({ manager: { get: () => s.session }, callers: async () => ({ conductor: true, planMode: false }) });
-  return { ...s, use: (tool, args) => tools.call(tool, { shell: 's', ...args }, 'main') };
+  const tools = createTools({ manager: { get: () => s.session }, callers: async () => ({ conductor: true, planMode: false }), observers: noObservers });
+  return { ...s, use: async (tool, args) => (await tools.call(tool, { shell: 's', ...args }, 'main')).result };
 }
 
 // The same with a delay each way.

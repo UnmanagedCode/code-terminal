@@ -14,12 +14,12 @@ Whenever you send the user to a shell (you opened it, they must type, you want i
 1. Run the command that needs them yourself, so they only answer its prompt. Type nothing after it in the same call: it would land in the prompt meant for them.
 2. Say what it asks and what to type. One-time codes and tokens are typed there too, never sent in chat.
 3. `wait_shell`, and type nothing meanwhile: inside a program your text lands in what they are typing. For a command that ends (`sudo`, a login tool): `command: true`; the result is still yours after they type into it. For `ssh`: see Waiting. Not `quietMs`: a shell is quiet while they think.
-4. Still not done after a wait or two: end your turn and ask them to reply when done. The same wait gets the result then.
+4. Still not done after a wait or two: `observe_shell` and end your turn. You are woken when the command finishes, or with `wake: "output"` when an `ssh` login prints more.
 5. Afterwards `read_shell` before typing: they may have changed directory or left a program running.
 
 A private shell is shared by the switch in its pane header: ask for **Agents can read** to look, **Agents can type** to act. If you cannot tell which private shell they mean, link each and ask.
 
-No wait watches for them sharing a shell or finishing their unfinished line: ask them to tell you.
+Nothing tells you that they shared a private shell: ask them to say so.
 
 ## Waiting
 - Something that stays running (a server or watcher you start, an `ssh` login): `text` for a line that shows it is up (for `ssh`, one only the far side prints) or that it failed, plus `command: true`, so an early exit ends the wait too.
@@ -42,6 +42,27 @@ for (let page = 0; page < 40; page++) {
   if (r.text.includes('ERROR') || !r.text.includes('--More--')) break;
 }
 return r.text.split('\n').filter((line) => line.includes('ERROR'));
+```
+
+## Observing
+Stop observing (`stop: true`) once you no longer need the shell.
+
+To search more output than a message shows, read it in pieces with `run_code`:
+```js
+const shell = '3f9a1c07';
+let since = 10420;
+let end;
+let rest = '';
+const hits = [];
+do {
+  const r = await cc.code_terminal.read_shell({ shell, since, until: since + 1_000_000 });
+  end ??= r.end;
+  const lines = (rest + r.text).split('\n');
+  rest = lines.pop();
+  hits.push(...lines.filter((line) => line.includes('ERROR')));
+  since = r.position;
+} while (since < end);
+return { since, rest, hits: hits.slice(-50) };
 ```
 
 ## Closing
