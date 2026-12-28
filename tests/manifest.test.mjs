@@ -88,7 +88,6 @@ test('each way a type_shell call ends passes the outputSchema and has a text vie
           assert.deepEqual(schemaErrors(tool('type_shell').outputSchema, r), [], reason);
           const text = VIEWS.type_shell(r);
           assert.doesNotMatch(text, /undefined|null/, reason);
-          assert.equal(text.includes('What you typed may not reach the program until it resumes.'), reason === 'paused', reason);
           seen.add(text.split(' s: ')[0]);
         }
       }

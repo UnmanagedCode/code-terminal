@@ -36,7 +36,7 @@ Each observation holds two sets of positions, starting at the end of the output 
 | Buffer-full notice | nothing | nothing |
 
 - **A tool's answer counts** only while the turn that asked for it goes on, since cc does not hang up on the call of a turn it interrupted. When the answer is ready, cc must list the caller as `turn`, not `interrupting`, with the same `turnEndSeq` as when it called, and must not have hung up. Otherwise nothing is consumed or told, and it can come again.
-- **What remains:** an interrupt that reaches cc after that check, while the answer is on its way, still counts an answer the agent does not get.
+- **What remains:** an interrupt that reaches cc after that check, while the answer is on its way, still counts an answer the agent does not get. So does one whose turn end cc has not counted yet once the next turn has begun: cc raises `turnEndSeq` just after it lists the session `idle`, and not at all for a turn of a session renewal.
 - A caller cc lists as `idle` while something of its session still calls tools (a background subagent) consumes nothing: a pause ends when the session reads in a turn of its own.
 - A finished command's exit code stays news until a message or an own result gave it.
 - What a program does with what it got is not looked at: a `run_code` read counts.
@@ -61,7 +61,7 @@ While a shell is observed, its output log keeps the last `OBSERVED_MAX_CHARS` ch
 
 - An observer whose unconsumed output reaches `OBSERVED_MAX_CHARS` pauses the terminal, until it has consumed all of it or stops observing. Each observer's own buffer decides.
 - **What a pause does:** the backend stops reading cc's terminal. A program that keeps printing stops once the buffers on the way are full.
-- **Keys during a pause** may wait until it resumes: input waits while the program is blocked on output. A program that printed its last output into those buffers and went quiet gets them at once.
+- **Keys reach the program during a pause**, Ctrl+C included. This needs a cc, and for a remote System a code-system, with the fixed terminal helper. After a paste of more than about 64 KiB during a pause, later keys wait until it resumes.
 - **The notice is sent once per pause.** An observer that does nothing after it gets no further message, and the terminal stays paused until the observer has consumed the output or the user stops it.
 - **The observer's** own `type_shell` and `wait_shell` end with `reason: paused`. Another caller's `quiet` wait can end during the pause, since a paused terminal is silent.
 - The page shows it, with a button that [stops the observing](features.md#who-observes-a-shell).

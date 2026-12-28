@@ -334,7 +334,7 @@ export function TerminalPane({ checkout, pane, listed, listedAt, focused, onFocu
           <div className="pane-banners">
             {paused.map((o) => (
               <div key={o.id} className="pane-state pane-state-paused" role="status">
-                <span id={`${bannerId}-${o.id}`}><strong>Paused:</strong> waiting for <bdi>{o.label}</bdi> to read the output. Keys may wait until it resumes.</span>
+                <span id={`${bannerId}-${o.id}`}><strong>Paused:</strong> waiting for <bdi>{o.label}</bdi> to read the output. Ctrl+C still works.</span>
                 <button type="button" className="button button-outline" aria-describedby={`${bannerId}-${o.id}`}
                   onPointerDown={() => { bannerFromTerminal.current = terminalHasFocus(); }}
                   onClick={(e) => {

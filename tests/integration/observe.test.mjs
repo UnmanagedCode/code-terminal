@@ -1,5 +1,7 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { startScratchCc, startSession, useTool } from '../../harness/scratch-cc.mjs';
 import { until } from '../helpers.mjs';
 import { which } from '../realShells.mjs';
@@ -10,10 +12,21 @@ const HEADER = 'Automatic message from Code Terminal, not from the user.';
 const HOLD = { short: 'HOLDSHORT', long: 'HOLDLONG' };
 const DONE = { type: 'result', subtype: 'success', stop_reason: 'end_turn' };
 const held = (text, ms) => ({ on: { type: 'prompt', text }, emit: [{ type: 'system', subtype: 'noop' }, DONE], delay_ms: ms / 2 });
-const scenario = { turns: [held(HOLD.short, 6000), held(HOLD.long, 60_000), ...Array.from({ length: 40 }, () => ({ on: { type: 'prompt' }, emit: [DONE] }))] };
+// A turn that stays open until it is interrupted: a delayed one would hold the interrupt back too.
+const OPEN = 'HOLDOPEN';
+const scenario = {
+  turns: [
+    held(HOLD.short, 6000), held(HOLD.long, 60_000),
+    { on: { type: 'prompt', text: OPEN }, emit: [{ type: 'system', subtype: 'noop' }] },
+    { on: { type: 'control', subtype: 'interrupt' }, emit: [DONE] },
+    ...Array.from({ length: 40 }, () => ({ on: { type: 'prompt' }, emit: [DONE] })),
+  ],
+};
 // Past the 64 Mi characters an observer's buffer holds.
 const LAST = 9_000_000;
 const FLOOD = `seq ${LAST}; echo DONE-$((1+1))\r`;
+// So far past it that the program cannot end while the terminal is paused.
+const ENDLESS = 200_000_000;
 
 let scratch;
 before(async () => { if (!SKIP) scratch = await startScratchCc({ scenario }); }, { timeout: 300_000 });
@@ -222,3 +235,89 @@ test('a paused flood resumes when it is skipped, stopped or its observer ends', 
     await agent.use('observe_shell', { shell, stop: true }).catch(() => {});
   }
 });
+
+// A file a program in the shell writes: what shows that a key reached it while its output is not read.
+const marker = (name) => path.join(scratch.tmp, name);
+const written = (file) => until(() => fs.existsSync(file) && fs.readFileSync(file, 'utf8'), 15_000, `${file} to be written`);
+
+// Invariant: a key typed to a paused program reaches it during the pause.
+// A plain `read`: one that changes the terminal's mode can wait for output that is not read.
+test('a key typed during a pause reaches the program', { ...opts, timeout: 600_000 }, async () => {
+  const agent = await observer();
+  const shell = await userShell();
+  await observe(agent, shell);
+  const file = marker(`key-${shell}`);
+  await type(shell, `bash -c 'seq ${ENDLESS} & read -r key; echo "got $key" > ${file}; kill $!'\r`);
+  await paused(shell);
+  assert.ok(!fs.existsSync(file));
+  await type(shell, 'q\r');
+  assert.equal(await written(file), 'got q\n');
+  assert.deepEqual((await observersOf(shell)).map((o) => o.paused), [true], 'the key arrived during the pause');
+  await agent.use('observe_shell', { shell, stop: true });
+});
+
+// Invariant: Ctrl+C from the user ends a paused flood while it is still paused, and what was printed before is read once, gapless.
+test('Ctrl+C ends a paused flood during the pause, and every number printed before it is read once', { ...opts, timeout: 600_000 }, async () => {
+  const agent = await observer();
+  const shell = await userShell();
+  let since = await observe(agent, shell);
+  await agent.hold(HOLD.long);
+  const file = marker(`int-${shell}`);
+  await type(shell, `bash -c 'trap "echo stopped > ${file}; exit 130" INT; seq ${ENDLESS}; echo DONE-$((1+1))'\r`);
+  await paused(shell);
+  await type(shell, '\x03');
+  assert.equal(await written(file), 'stopped\n');
+  assert.deepEqual((await observersOf(shell)).map((o) => o.paused), [true], 'the program ended during the pause');
+
+  let next = 1;
+  let rest = '';
+  let other = null;
+  while (true) {
+    const r = await agent.use('read_shell', { shell, since, until: since + 1_000_000 });
+    assert.ok(!r.missed, JSON.stringify({ since, position: r.position }));
+    if (r.position === since) {
+      if (!(await observersOf(shell))[0].paused && rest.endsWith('$ ')) break;
+      await new Promise((res) => setTimeout(res, 100));
+      continue;
+    }
+    since = r.position;
+    const lines = (rest + r.text).split('\n');
+    rest = lines.pop();
+    for (const line of lines) {
+      // The interrupt can cut the last number short: what follows the first other line holds no whole one.
+      if (other === null && line === String(next)) next++;
+      else if (next > 1) other ??= line;
+      if (other !== null) assert.doesNotMatch(line, /^DONE-2$|^\d{9,}$/);
+    }
+  }
+  assert.ok(next > 7_000_000, `only ${next - 1} numbers before the interrupt`);
+  // The cut line may have no end, so that the prompt follows it on the same one.
+  other ??= rest;
+  assert.ok(next <= ENDLESS, 'the flood ran to its end');
+  // The line that ended the run is the cut one, or the interrupt's echo: never a number out of order.
+  assert.ok(String(next).startsWith(/^\d*/.exec(other)[0]), `after ${next - 1} came ${JSON.stringify(other)}`);
+});
+
+// Invariant: an answer to a call whose turn was interrupted counts nothing, so the command is still told.
+test('a wait abandoned by an interrupt counts nothing, and its command is told afterwards', opts, async () => {
+  const agent = await observer();
+  const shell = await userShell();
+  await observe(agent, shell);
+  await agent.hold(OPEN);
+  const { turnEndSeq } = await agent.row();
+  const wait = agent.use('wait_shell', { shell, text: ['abandoned-2'], timeoutMs: 90_000 });
+  // Nothing tells that the call is under way; were it late, it would be of the next turn and count, failing below.
+  await new Promise((r) => setTimeout(r, 2000));
+  await scratch.api('POST', '/mcp/tools/interrupt_turn', { sessionId: agent.sessionId });
+  await agent.idle(15_000);
+  // cc counts a turn's end just after it lists the session idle.
+  await until(async () => (await agent.row()).turnEndSeq > turnEndSeq, 15_000, 'the turn end to be counted');
+  // A later turn, so that only which turn asked tells the answer from one that is read.
+  await agent.hold(HOLD.short);
+  await type(shell, 'echo abandoned-$((1+1))\r');
+  const result = await wait;
+  assert.equal(result.reason, 'text', JSON.stringify(result));
+  assert.equal((await agent.row()).status, 'turn');
+  await agent.message([shell, 'Exit code 0', 'abandoned-2\n']);
+});
+

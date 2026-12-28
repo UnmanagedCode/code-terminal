@@ -112,7 +112,7 @@ cc agents can open shells and work in them with you, and can use your own shells
 An agent can ask to be [told what happens in a shell](observing.md).
 
 - While one does, the pane's header has a button with a bell: **Observed by** and the session's name, or how many observe; a narrow header shows the number only. Its menu lists them, each with **Stop observing**, which ends that agent's observing at once; the agent is told.
-- When an agent falls far behind a flood of output, the terminal pauses for it: a pause badge sits on the button, and a banner under the terminal reads **Paused: waiting for … to read the output.** A program that keeps printing stops, and keys may wait until it resumes; **Stop observing** resumes it. In a pane too small for the banners, they scroll within it.
+- When an agent falls far behind a flood of output, the terminal pauses for it: a pause badge sits on the button, and a banner under the terminal reads **Paused: waiting for … to read the output.** A program that keeps printing stops; Ctrl+C and other keys still reach it, and **Stop observing** resumes it. In a pane too small for the banners, they scroll within it.
 - The terminal goes on by itself once the agent has read the output.
 
 ### Links to a shell
