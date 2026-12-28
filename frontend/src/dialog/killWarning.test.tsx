@@ -6,7 +6,7 @@ import { killWarning } from './killWarning';
 afterEach(cleanup);
 
 const shell = (name: string | null): SessionInfo => ({
-  id: String(name) + Math.random(), ordinal: 1, project: 'alpha', worktree: null, state: { kind: 'running' }, title: '', access: 'type', openedBy: name === null ? 'user' : 'agent', name,
+  id: String(name) + Math.random(), ordinal: 1, project: 'alpha', worktree: null, state: { kind: 'running' }, title: '', access: 'type', openedBy: name === null ? 'user' : 'agent', name, observers: [],
 });
 const text = (rows: SessionInfo[] | null) => render(<p>{killWarning(rows)}</p>).container.textContent;
 

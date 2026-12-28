@@ -13,7 +13,7 @@ const F = '1c8d2a6f';
 const F2 = '2d9e3b70';
 const GONE = '3eaf4c81';
 const row = (id: string, worktree: string | null, kind = 'running') =>
-  ({ id, ordinal: 1, project: 'alpha', worktree, state: { kind }, title: '', access: 'type', openedBy: 'agent', name: `n-${id.slice(0, 4)}` });
+  ({ id, ordinal: 1, project: 'alpha', worktree, state: { kind }, title: '', access: 'type', openedBy: 'agent', name: `n-${id.slice(0, 4)}`, observers: [] });
 const project = { name: 'alpha', path: '/p', system: 'local', remoteId: null, workspace: null, terminal: { state: 'available' }, worktrees: ['feat', 'other'].map((name) => ({ name, path: `/w/${name}`, branch: null })) };
 
 let requests: string[];

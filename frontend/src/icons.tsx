@@ -37,3 +37,10 @@ export const RobotIcon = () => (
 export const PauseIcon = () => (
   <svg {...base}><circle cx="8" cy="8" r="6" /><path d="M6.5 5.8v4.4M9.5 5.8v4.4" /></svg>
 );
+export const BellIcon = () => (
+  <svg {...base}><path d="M3.5 11.5h9c-1-1-1.25-2-1.25-4a3.25 3.25 0 00-6.5 0c0 2-.25 3-1.25 4zM6.75 13.5h2.5" /></svg>
+);
+// The two bars on a filled badge, over a button's corner.
+export const PauseBadgeIcon = () => (
+  <svg width="12" height="12" viewBox="0 0 12 12"><path d="M4.5 3.5v5M7.5 3.5v5" stroke="currentColor" strokeWidth="1.5" /></svg>
+);

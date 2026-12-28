@@ -4,7 +4,7 @@
 // connect names the shell's last connection ID, so the backend lets this tab back
 // in; only `reattach` takes a shell that another connection has.
 import { ACCESS_LEVELS, type AccessLevel, type TerminalColors } from '../../../shared/terminal.js';
-import { listSessions, type SessionState, type ShellOrigin } from '../api';
+import { listSessions, type Observer, type SessionState, type ShellOrigin } from '../api';
 import { getTabItem, setTabItem } from '../storage';
 
 export type ConnState = SessionState | { kind: 'connecting' } | { kind: 'reconnecting' } | { kind: 'detached' };
@@ -18,6 +18,8 @@ export interface ConnHandlers {
   onAccess(level: AccessLevel): void;
   // Whether the user has typed at the shell's prompt, which keeps agents from typing; false while the page hears no changes.
   onUserLine(open: boolean): void;
+  // Who observes the shell; with every hello and change, and null while the page hears no changes.
+  onObservers(observers: Observer[] | null): void;
   onBytes(data: Uint8Array): void;
   onState(state: ConnState): void;
 }
@@ -75,7 +77,7 @@ export function connectSession(id: string, size: () => { cols: number; rows: num
     };
     s.onmessage = (ev) => {
       if (typeof ev.data !== 'string') return h.onBytes(new Uint8Array(ev.data as ArrayBuffer));
-      let m: { type?: string; state?: SessionState; title?: string; access?: unknown; openedBy?: unknown; name?: unknown; userLine?: unknown; open?: unknown; connection?: unknown };
+      let m: { type?: string; state?: SessionState; title?: string; access?: unknown; openedBy?: unknown; name?: unknown; userLine?: unknown; open?: unknown; connection?: unknown; observers?: Observer[] };
       try { m = JSON.parse(ev.data); } catch { return; }
       if (m.type === 'hello' && m.state) {
         if (typeof m.connection === 'string') setTabItem(connectionKey, m.connection);
@@ -83,11 +85,14 @@ export function connectSession(id: string, size: () => { cols: number; rows: num
         h.onShell({ openedBy: m.openedBy === 'agent' ? 'agent' : 'user', name: typeof m.name === 'string' ? m.name : null });
         hearAccess(m.access);
         h.onUserLine(m.userLine === true);
+        h.onObservers(m.observers ?? []);
         h.onState(m.state);
       } else if (m.type === 'state' && m.state) {
         h.onState(m.state);
       } else if (m.type === 'access') {
         hearAccess(m.access);
+      } else if (m.type === 'observers') {
+        h.onObservers(m.observers ?? []);
       } else if (m.type === 'userLine') {
         h.onUserLine(m.open === true);
       }
@@ -96,6 +101,7 @@ export function connectSession(id: string, size: () => { cols: number; rows: num
       if (ws !== s || closed) return;
       ws = null;
       h.onUserLine(false);
+      h.onObservers(null);
       if (ev.code === CLOSE_DETACHED) return h.onState({ kind: 'detached' });
       if (ev.code === CLOSE_KILLED) return h.onState({ kind: 'ended' });
       h.onState({ kind: 'reconnecting' });

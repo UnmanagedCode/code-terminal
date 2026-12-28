@@ -48,3 +48,17 @@ test('a takeover value other than 1 is no takeover', async () => {
   }
   assert.equal(active.closed, null);
 });
+
+// Invariant: an attached page hears who observes with hello and at each change.
+test('observers come with hello and as messages', async () => {
+  const s = await h.openAs('main');
+  const observe = (args) => h.use('main', 'observe_shell', { shell: s.shell, ...args });
+  await observe({ wake: 'output' });
+  const page = await attach(h.plugin.port, s.shell);
+  const one = [{ id: 'main', label: 'main', paused: false }];
+  assert.deepEqual((await helloOf(page)).observers, one);
+  await observe({ stop: true });
+  await observe({ wake: 'output' });
+  await until(() => page.text.filter((m) => m.type === 'observers').length === 2);
+  assert.deepEqual(page.text.filter((m) => m.type === 'observers').map((m) => m.observers), [[], one]);
+});

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { startFakeCc, projectRow } from './fakeCc.mjs';
-import { api, startPlugin, until } from './helpers.mjs';
+import { api, startPlugin, toolHarness, until } from './helpers.mjs';
 
 const fixedSpec = { specFor: async ({ project, worktree }) => ({ project, worktree, cols: 80, rows: 24 }) };
 const pane = (id) => ({ kind: 'pane', id, sessionId: null });
@@ -88,4 +88,25 @@ test('PUT access sets one of the three levels, and refuses anything else', async
     assert.deepEqual([gone.status, gone.json.code], [404, 'SESSION_UNKNOWN']);
     assert.equal((await row()).access, 'private');
   });
+});
+
+// Invariant: the user's stop ends exactly that session's observing, and rows say who observes.
+test('the rows list the observers, and DELETE of one stops it', async () => {
+  const h = await toolHarness();
+  try {
+    const s = await h.openAs('main');
+    const observers = async () => (await h.rows())[0].observers;
+    assert.deepEqual(await observers(), []);
+    await h.use('main', 'observe_shell', { shell: s.shell, wake: 'output' });
+    await h.use('boss', 'observe_shell', { shell: s.shell, wake: 'output' });
+    assert.deepEqual(await observers(), [{ id: 'main', label: 'main', paused: false }, { id: 'boss', label: 'boss', paused: false }]);
+    const stop = (shell, observer) => api(h.plugin.port, 'DELETE', `/api/sessions/${shell}/observers/${observer}`);
+    for (const [shell, observer, code] of [['nope', 'main', 'SESSION_UNKNOWN'], [s.shell, 'nobody', 'OBSERVER_UNKNOWN']]) {
+      const r = await stop(shell, observer);
+      assert.deepEqual([r.status, r.json.code], [404, code]);
+    }
+    assert.equal((await stop(s.shell, 'main')).status, 204);
+    assert.deepEqual((await observers()).map((o) => o.id), ['boss']);
+    assert.equal((await stop(s.shell, 'main')).status, 404);
+  } finally { await h.close(); }
 });

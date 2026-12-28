@@ -10,7 +10,7 @@ afterEach(() => { cleanup(); localStorage.clear(); });
 const main: Checkout = { project: 'alpha', worktree: null };
 const feat: Checkout = { project: 'alpha', worktree: 'feat' };
 const shell = (id: string, c: Checkout = main, o: Partial<SessionInfo> = {}): SessionInfo => ({
-  id, ordinal: 1, ...c, state: { kind: 'running' }, title: '', access: 'type', openedBy: 'agent', name: id, ...o,
+  id, ordinal: 1, ...c, state: { kind: 'running' }, title: '', access: 'type', openedBy: 'agent', name: id, observers: [], ...o,
 });
 const paneOf = (sessionId: string): Layout => ({ kind: 'pane', id: `p-${sessionId}`, sessionId });
 

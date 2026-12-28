@@ -1,8 +1,9 @@
 // What agents may do with one shell, and the menu that changes it.
-import { useId, useRef, useState } from 'react';
+import { useId, useState } from 'react';
 import { ACCESS_LEVELS, type AccessLevel } from '../../../shared/terminal.js';
-import { ChevronDownIcon, EyeIcon, KeyboardIcon, LockIcon, PauseIcon } from '../icons';
+import { ChevronDownIcon, EyeIcon, KeyboardIcon, LockIcon, PauseBadgeIcon, PauseIcon } from '../icons';
 import { Popup } from '../popup/Popup';
+import { useMenuButton } from '../popup/useMenuButton';
 
 const LEVELS: Record<AccessLevel, { label: string; short: string; about: string; Icon: () => React.ReactNode }> = {
   private: { label: 'Private', short: 'Private', about: 'Agents see only that this shell exists.', Icon: LockIcon },
@@ -25,21 +26,11 @@ type Props = {
 };
 
 export function AccessSwitch({ level, held, onChange, onFocusTerminal }: Props) {
-  const button = useRef<HTMLButtonElement>(null);
-  const [opener, setOpener] = useState<HTMLElement | null>(null);
+  const { opener, close, buttonProps } = useMenuButton(onFocusTerminal);
   const [busy, setBusy] = useState(false);
-  // The press now under way took focus from a terminal, so closing the menu gives it back to one.
-  const fromTerminal = useRef(false);
   const id = useId();
   const { label, short, Icon } = LEVELS[level];
 
-  const close = (refocus: boolean) => {
-    if (refocus) {
-      if (fromTerminal.current) onFocusTerminal();
-      else button.current?.focus();
-    }
-    setOpener(null);
-  };
   const choose = (next: AccessLevel) => {
     close(true);
     if (next === level) return;
@@ -49,21 +40,15 @@ export function AccessSwitch({ level, held, onChange, onFocusTerminal }: Props) 
 
   return (
     <>
-      <button type="button" ref={button} className="access-switch" data-level={level}
+      <button type="button" className="access-switch" data-level={level} {...buttonProps(!busy)}
         aria-label={`Agent access: ${label}${held ? ', agents wait until you press Enter or Ctrl+C' : ''}`}
-        aria-haspopup="menu" aria-expanded={opener !== null} aria-busy={busy}
-        onPointerDown={() => { if (!opener) fromTerminal.current = !!document.activeElement?.closest('.pane-terminal'); }}
-        onKeyDown={() => { fromTerminal.current = false; }}
-        onClick={() => {
-          if (opener) close(true);
-          else if (!busy) setOpener(button.current);
-        }}>
+        aria-busy={busy}>
         <span className="access-face" aria-hidden="true">
           <span className="access-icon"><Icon /></span>
           <span className="access-long">{label}</span>
           <span className="access-short">{short}</span>
           <span className="access-chevron"><ChevronDownIcon /></span>
-          {held && <span className="access-badge"><svg width="12" height="12" viewBox="0 0 12 12"><path d="M4.5 3.5v5M7.5 3.5v5" stroke="currentColor" strokeWidth="1.5" /></svg></span>}
+          {held && <span className="access-badge"><PauseBadgeIcon /></span>}
         </span>
       </button>
       {opener && (

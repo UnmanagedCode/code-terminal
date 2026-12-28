@@ -300,7 +300,53 @@ button, select { font: inherit; }
   color: var(--background);
 }
 
+/* The observers' button, drawn like the access switch */
+.observer-button {
+  --access-edge: color-mix(in oklab, var(--muted-foreground) 45%, transparent);
+  flex: none;
+  align-self: stretch;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--foreground);
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.observer-button:hover .access-face, .observer-button[aria-expanded='true'] .access-face { background: var(--accent); }
+.observer-button .access-badge { display: flex; }
+.observer-long, .observer-count { display: none; }
+.observer-label { display: inline-block; max-width: 10rem; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+.observer-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.25rem 0.5rem; padding: 0.125rem 0.25rem 0.125rem 0.5rem; }
+.observer-name { display: flex; flex: 1 1 8rem; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+.observer-name > small { color: var(--muted-foreground); font-size: 0.75rem; }
+.observer-stop { flex: none; width: auto; }
+
 /* What the header shows, by its own width. Its height stays the same. */
+@container (min-width: 44rem) {
+  .observer-long { display: inline; }
+}
+@container (min-width: 30rem) and (max-width: 43.99rem) {
+  .observer-count { display: inline; }
+}
+/* A small number on the bell's lower corner; the pause badge has the upper one. */
+@container (max-width: 29.99rem) {
+  .observer-count {
+    display: block;
+    position: absolute;
+    right: -0.25rem;
+    bottom: -0.25rem;
+    min-width: 0.75rem;
+    border-radius: 999px;
+    background: var(--foreground);
+    color: var(--background);
+    font-size: 0.625rem;
+    line-height: 0.75rem;
+  }
+}
 @container (min-width: 30rem) {
   .pane-bar-held > .pane-names > .pane-title, .pane-bar-held:not(.pane-bar-agent) > .pane-names { display: none; }
 }
@@ -328,11 +374,14 @@ button, select { font: inherit; }
   .pane-actions > .icon-button { width: 1.5rem; }
   .pane-bar { gap: 0.125rem; padding-left: 0.25rem; }
 }
+@container (max-width: 14.99rem) {
+  .pane-bar-observed .pane-split { display: none; }
+}
 @container (max-width: 9.49rem) {
   .pane-split { display: none; }
 }
 @media (hover: none) {
-  .access-switch { min-width: 2.75rem; }
+  .access-switch, .observer-button { min-width: 2.75rem; }
   .menu-item { min-height: 2.75rem; }
 }
 .pane-body { position: relative; flex: 1; min-height: 0; }
@@ -351,6 +400,10 @@ button, select { font: inherit; }
   background: var(--card);
   color: var(--card-foreground);
 }
+/* One banner per observer the terminal is paused for, stacked at the foot */
+.pane-banners { position: absolute; left: 0; right: 0; bottom: 0; }
+.pane-banners > .pane-state { position: static; }
+.pane-state-paused > span:first-child { flex: 1 1 12rem; }
 .pane-state-failed > span:first-child { color: var(--destructive); }
 .pane-state-reconnecting > span:first-child { color: var(--warning); }
 .pane-error { color: var(--destructive); overflow-wrap: anywhere; }

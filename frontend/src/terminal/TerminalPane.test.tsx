@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { SessionInfo } from '../api';
 import type { ConnHandlers, ConnState } from './socket';
 
@@ -92,7 +92,7 @@ const pane = { kind: 'pane' as const, id: 'p1', sessionId: '0b7c1f5e' };
 
 const row = (o: Partial<SessionInfo> = {}): SessionInfo => ({
   id: pane.sessionId, ordinal: 1, project: 'alpha', worktree: 'feature', state: { kind: 'running' }, title: '',
-  access: 'private', openedBy: 'user', name: null, ...o,
+  access: 'private', openedBy: 'user', name: null, observers: [], ...o,
 });
 
 // Gives the last rendered pane other props.
@@ -538,6 +538,70 @@ describe('TerminalPane', () => {
         await renderTouch();
         await waitFor(() => expect(document.activeElement).toBe(proxy()));
       });
+    });
+  });
+
+  describe('observers', () => {
+    const BUILD = { id: 'sess-a', label: 'fix login', paused: false };
+    const DOCS = { id: 'sess-b', label: 'write docs', paused: false };
+    const button = () => screen.queryByRole('button', { name: /^Observed by / });
+    const banners = () => screen.queryAllByRole('status').filter((el) => el.textContent?.startsWith('Paused:'));
+    async function attach(observers: (typeof BUILD)[], more: Partial<React.ComponentProps<typeof TerminalPane>> = {}) {
+      renderPane(vi.fn(), undefined, more);
+      await waitFor(() => expect(handlers).not.toBeNull());
+      act(() => {
+        handlers!.onHello({ kind: 'running' }, '');
+        handlers!.onObservers(observers);
+        handlers!.onState({ kind: 'running' });
+      });
+    }
+    const gone = () => fetchMock.mockResolvedValue(new Response(null, { status: 204 }));
+    const stopped = () => fetchMock.mock.calls.map(([url, init]) => [url, init.method]);
+
+    test('nothing is shown while nobody observes', async () => {
+      await attach([]);
+      expect([button(), banners().length]).toEqual([null, 0]);
+    });
+
+    // Invariant: while attached the socket's list counts, otherwise the listing's.
+    test('the socket\'s list while attached, else the listed one', async () => {
+      await attach([BUILD], { listed: row({ observers: [DOCS] }) });
+      expect(button()!.getAttribute('aria-label')).toBe('Observed by fix login');
+      act(() => handlers!.onObservers(null));
+      expect(button()!.getAttribute('aria-label')).toBe('Observed by write docs');
+    });
+
+    test('the banner names each observer the terminal is paused for, and its button stops that one', async () => {
+      gone();
+      await attach([{ ...BUILD, paused: true }, DOCS]);
+      expect(button()!.getAttribute('aria-label')).toBe('Observed by fix login, write docs, terminal paused');
+      expect(banners().map((b) => b.querySelector('bdi')!.textContent)).toEqual(['fix login']);
+      fireEvent.click(within(banners()[0]).getByRole('button', { name: 'Stop observing' }));
+      expect(stopped()).toEqual([[`api/sessions/${pane.sessionId}/observers/sess-a`, 'DELETE']]);
+    });
+
+    test('no banner once the pane is not attached to a running shell', async () => {
+      await attach([{ ...BUILD, paused: true }]);
+      act(() => handlers!.onState({ kind: 'exited', code: 0, signal: null }));
+      expect(banners()).toHaveLength(0);
+    });
+
+    test('the menu stops the observer of its row', async () => {
+      gone();
+      await attach([BUILD, DOCS]);
+      fireEvent.click(button()!);
+      const items = screen.getAllByRole('menuitem', { name: 'Stop observing' });
+      expect(items.map((i) => document.getElementById(i.getAttribute('aria-describedby')!)!.textContent)).toEqual(['fix login', 'write docs']);
+      fireEvent.click(items[1]);
+      expect(stopped()).toEqual([[`api/sessions/${pane.sessionId}/observers/sess-b`, 'DELETE']]);
+    });
+
+    test('a failed stop is told to the user', async () => {
+      fetchMock.mockResolvedValue(new Response(JSON.stringify({ code: 'OBSERVER_UNKNOWN', error: 'no' }), { status: 404 }));
+      const onProblem = vi.fn();
+      await attach([{ ...BUILD, paused: true }], { onProblem });
+      fireEvent.click(within(banners()[0]).getByRole('button', { name: 'Stop observing' }));
+      await waitFor(() => expect(onProblem).toHaveBeenCalledTimes(1));
     });
   });
 
