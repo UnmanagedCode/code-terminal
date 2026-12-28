@@ -146,6 +146,54 @@ test('a full-screen result does not cover what was printed before the switch', a
   }
 });
 
+// Invariant: once the shell shows a prompt, output is ordinary output, also when a full-screen program died and left
+// its screen showing: it is quoted, no screen stands for it, and a screen result covers none of it.
+test('a full-screen program that died does not hide what follows it', async () => {
+  for (const wake of ['commands', 'output']) {
+    const r = rig({ maxChars: 100_000 });
+    const s = r.shell();
+    r.observe(s, { wake, quietMs: 100 });
+    await s.run('\x1b[?1049hjunk', 137);
+    await s.run(`ERROR 3 tests failed\n${'more\n'.repeat(100)}`, 1);
+    const screen = s.session.screen();
+    assert.equal(screen.fullScreen, false, wake);
+    const from = r.observers.held('obs', 's1').from;
+    await r.observers.delivered(readSeen(s, { view: 'screen', from: null, fullScreen: screen.fullScreen, position: s.end }), []);
+    assert.equal(r.observers.held('obs', 's1').from, from, `${wake}: a screen consumed output`);
+    await r.idle();
+    await r.advance(100);
+    const [text] = r.messages();
+    assert.match(text, /ERROR 3 tests failed/, wake);
+    assert.doesNotMatch(text, /Its screen/, wake);
+    // The next full-screen program is one again.
+    await s.print('\x1b[?1049heditor');
+    assert.equal(s.session.screen().fullScreen, true, wake);
+  }
+});
+
+// Invariant: what an own call typed, and what it printed, wakes its caller no more, also before a full-screen switch;
+// output from before the input is still reported, and nothing more is consumed than the screen holds.
+test('an own call that opened a full-screen program leaves only what came before its input', async () => {
+  for (const [name, earlier, more] of [['nothing earlier', '', {}], ['earlier output', 'before\n', {}], ['a cut screen', '', { screenCut: true }]]) {
+    const r = rig();
+    const s = r.shell('s1', { marks: false });
+    r.observe(s, { wake: 'output', quietMs: 100 });
+    await s.print(earlier);
+    const typedAt = s.end;
+    await s.print('vim notes\r\n\x1b[?1049heditor');
+    await r.observers.delivered(readSeen(s, { kind: 'own', reason: 'quiet', view: 'screen', fullScreen: true, from: null, position: s.end, typedAt, ...more }), []);
+    assert.equal(r.observers.held('obs', 's1').from, 0, name);
+    await r.idle();
+    await r.advance(100);
+    const messages = r.messages();
+    assert.equal(messages.length, earlier ? 1 : 0, name);
+    if (earlier) {
+      assert.match(messages[0], /before/);
+      assert.doesNotMatch(messages[0], /vim notes|editor/);
+    }
+  }
+});
+
 test('reading does nothing for a session that does not observe, and never touches another one', async () => {
   const r = rig();
   const s = r.shell('s1', { marks: false });
@@ -353,6 +401,7 @@ test('an answer of a turn that is over counts nothing', async () => {
     ['the session is idle', { status: 'idle', turnEndSeq: 3 }, 3, false],
     ['a later turn', { status: 'turn', turnEndSeq: 4 }, 3, false],
     ['an interrupt is on its way', { status: 'turn', turnEndSeq: 3, interrupting: true }, 3, false],
+    ['the session is being rewritten', { status: 'exited', rewriteBlocksPrompts: true, turnEndSeq: 3 }, 3, false],
   ]) {
     const r = rig();
     const s = r.shell('s1', { marks: false });

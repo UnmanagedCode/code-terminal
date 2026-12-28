@@ -115,7 +115,7 @@ After the last step the call ends with the first of these:
 | `cursor` | `{row, col}`, from 1; row 1 is the top of the screen. It can stand to the right of its line's end | `null` |
 | `rows`, `scrollback` | the screen's height; how many lines of `text` are above the screen | `null` |
 
-- **`type_shell` and `wait_shell`** give the screen while a full-screen program shows, that is, while the terminal is on its alternate screen. Otherwise they give the output, also right after such a program has quit. `top` never goes full-screen: its output is fragments, and `read_shell` gives its screen.
+- **`type_shell` and `wait_shell`** give the screen while a full-screen program shows, that is, while the terminal is on its alternate screen and no prompt has been marked since it got there (a program that died there leaves it showing). Otherwise they give the output, also right after such a program has quit. `top` never goes full-screen: its output is fragments, and `read_shell` gives its screen.
 - **`read_shell`** gives the output with `since`, else the screen.
 - **`until`** ends the output at that position instead of the newest; it needs `since`, except with `mode: skip`. `end` in the result is where the output ends.
 - **`mode`** matters in an [observed shell](observing.md#consumed-and-told): `consume` (the default), `peek`, or `skip`, which returns no text, moves past everything up to `until` or now, and gives `skipped`.

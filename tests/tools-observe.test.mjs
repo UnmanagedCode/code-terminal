@@ -160,6 +160,35 @@ test('a command an own type_shell returned is not sent again', withTools({ argv:
   assert.equal(h.fake.sends[0].sessionId, 'main');
 }));
 
+// Invariant: after a full-screen program died, the tools give the output, not the screen it left.
+test('results give output again once a prompt shows on an abandoned screen', withTools({ argv: ['bash'] }, async (h) => {
+  const s = await h.openAs('main');
+  const shell = s.shell;
+  await h.print(s, `${MARKS('P;0;0')}$ ${MARKS('C')}\x1b[?1049hjunk${MARKS('E')}${MARKS('P;137;0')}$ `);
+  await h.print(s, `${MARKS('C')}3 tests failed\n${MARKS('E')}${MARKS('P;1;0')}$ `);
+  const read = await h.use('main', 'read_shell', { shell });
+  assert.equal(read.fullScreen, false);
+  const waited = await h.use('main', 'wait_shell', { shell, since: 0, quietMs: 100 });
+  assert.deepEqual([waited.view, waited.fullScreen], ['output', false]);
+  assert.match(waited.text, /3 tests failed/);
+}));
+
+// Invariant: the line a `type_shell` typed to open a full-screen program is no news to its caller.
+test('an editor opened by type_shell does not report its own typed line', withTools({ argv: ['bash'] }, async (h) => {
+  const s = await h.openAs('main');
+  const shell = s.shell;
+  await h.use('main', 'observe_shell', { shell, wake: 'output', quietMs: 100 });
+  const call = h.use('main', 'type_shell', { shell, text: 'vim notes\n', quietMs: 100 });
+  await until(() => h.typed(s.term) === 'vim notes\r');
+  s.term.ws.send(Buffer.from('vim notes\r\n\x1b[?1049heditor'), { binary: true });
+  assert.equal((await call).view, 'screen');
+  h.fake.instances.find((r) => r.sessionId === 'main').status = 'idle';
+  h.fake.hint();
+  s.term.ws.send(Buffer.from(' saved'), { binary: true });
+  await until(() => h.fake.sends.length === 1);
+  assert.doesNotMatch(h.fake.sends[0].text, /vim notes/);
+}));
+
 // Invariant: an answer cc no longer waits for consumes nothing.
 test('a hang-up consumes nothing', async () => {
   let answer;

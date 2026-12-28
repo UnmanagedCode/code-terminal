@@ -166,3 +166,23 @@ test('full-screen ranges follow the alternate screen', () => {
   log.retain({ limit: 3 });
   assert.deepEqual(log.split(log.start, log.end).map((p) => p.fullScreen), [false, true]);
 });
+
+// Invariant: a prompt ends a full-screen range that no program left, until the screen is entered or left again.
+test('a prompt leaves an abandoned alternate screen', () => {
+  const log = new OutputLog();
+  const print = (text) => log.append(Buffer.from(text));
+  log.promptShown();
+  assert.equal(log.abandonedScreen, false, 'no alternate screen showed');
+  print('a\x1b[?1049hbc');
+  log.promptShown();
+  print('de');
+  assert.deepEqual(log.split(0, log.end).map((p) => [log.read(p.from, p.to).text, p.fullScreen]), [['a', false], ['bc', true], ['de', false]]);
+  assert.equal(log.abandonedScreen, true);
+  print('\x1b[?1049l');
+  assert.equal(log.abandonedScreen, false);
+  print('\x1b[?1049hf');
+  log.promptShown();
+  print('\x1b[?1049hg');
+  assert.equal(log.abandonedScreen, false);
+  assert.equal(log.screenFrom(log.end), log.end - 1);
+});

@@ -32,10 +32,10 @@ Each observation holds two sets of positions, starting at the end of the output 
 | `read_shell`, screen without a full-screen program | nothing: a screen cannot be mapped to positions | nothing |
 | `read_shell` `peek` | nothing | what `consume` would |
 | `read_shell` `skip` | everything up to `until` or now | the same |
-| Own `type_shell` / `wait_shell` | as `read_shell` `consume` | from where its output starts to `position`; for a screen, from where its program went full-screen |
+| Own `type_shell` / `wait_shell` | as `read_shell` `consume`; for `type_shell`, also everything from where its first input was sent | from where its output starts to `position`; for a screen, from where its program went full-screen |
 | Buffer-full notice | nothing | nothing |
 
-- **A tool's answer counts** only while the turn that asked for it goes on, since cc does not hang up on the call of a turn it interrupted. When the answer is ready, cc must list the caller as not `idle` and not `interrupting`, with the same `turnEndSeq` as when it called, and must not have hung up. Otherwise nothing is consumed or told, and it can come again.
+- **A tool's answer counts** only while the turn that asked for it goes on, since cc does not hang up on the call of a turn it interrupted. When the answer is ready, cc must list the caller as `turn`, not `interrupting`, with the same `turnEndSeq` as when it called, and must not have hung up. Otherwise nothing is consumed or told, and it can come again.
 - **What remains:** an interrupt that reaches cc after that check, while the answer is on its way, still counts an answer the agent does not get.
 - A caller cc lists as `idle` while something of its session still calls tools (a background subagent) consumes nothing: a pause ends when the session reads in a turn of its own.
 - A finished command's exit code stays news until a message or an own result gave it.
@@ -50,6 +50,7 @@ Sent with cc's `send_prompt`, marked as the plugin's (`lib/observerPost.js`, tex
 - **The buffer-full notice** is sent alone, once per pause, also during a turn when the session's model takes a message then (cc's `resolveMidTurnSteering`).
 - **Long output:** over `RECENT_MAX_CHARS`, the message holds the last lines (`REPORT_TAIL_CHARS`) and the ranges it left out, which stay unconsumed.
 - **Full-screen program:** the screen, not the output's fragments. The screen covers only what was printed since the program went full-screen (`OutputLog.screenFrom`); what was printed before is reported as output, in the same message.
+- **A full-screen program that died** without leaving the alternate screen counts until the shell marks a prompt: from then on output is ordinary output, and no screen covers it. In a shell that marks no prompts the screen counts until it is left or reset.
 - **After a full-screen program quit,** what it printed is named by its positions, not quoted: it is told but not consumed, unless a screen covered it.
 - **Long lists** (exit codes, full-screen programs, ranges left out) name at most `REPORT_ITEMS_MAX` and count the earlier ones.
 - **Failed sends:** nothing is consumed or told. It is built and sent again after `RETRY_MS` or at the next change of the session list. A send whose outcome is unknown is repeated too, so one message can arrive twice; its positions show that.
