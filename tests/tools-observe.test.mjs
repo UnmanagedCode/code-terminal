@@ -5,8 +5,9 @@ import assert from 'node:assert/strict';
 import express from 'express';
 import http from 'node:http';
 import { createMcpRoute } from '../lib/mcpRoute.js';
-import { VIEW_MAX_CHARS } from '../lib/toolViews.js';
-import { callTool, quietLog, toolHarness, until } from './helpers.mjs';
+import { RECENT_MAX_CHARS, VIEW_MAX_CHARS } from '../lib/toolViews.js';
+import { attach, callTool, quietLog, toolHarness, until } from './helpers.mjs';
+import { readSeen, rig } from './observerRig.mjs';
 
 const MARKS = (body) => `\x1b]7717;42;${body}\x07`;
 const withTools = (options, fn) => async () => {
@@ -235,4 +236,87 @@ test('read_shell says what is still held after it', withTools({ observedMaxChars
   assert.equal((await h.use('boss', 'read_shell', { shell })).held, null, 'not the one it is held for');
   assert.equal((await h.use('main', 'read_shell', { shell, since: 50 })).held, null);
   assert.doesNotMatch((await textOf(h, 'main', 'read_shell', { shell })).text, /waiting to be consumed/);
+}));
+
+// Invariant: a call cc hangs up while its answer waits for the session listing consumes nothing.
+test('a hang-up during the session listing consumes nothing', async () => {
+  const r = rig();
+  const s = r.shell('s1', { marks: false });
+  r.observe(s);
+  await s.print('abc\n');
+  let release;
+  const listing = r.listing;
+  r.listing = () => new Promise((done) => { release = () => done(listing()); });
+  const seen = readSeen(s, { from: 0, position: s.end });
+  const tools = { call: async () => ({ result: { shells: [] }, seen }) };
+  const app = express();
+  const server = http.createServer(app);
+  app.use('/api/mcp', createMcpRoute({ tools, observers: r.observers, listenPort: () => server.address().port, log: quietLog }));
+  await new Promise((done) => server.listen(0, '127.0.0.1', done));
+  const connections = () => new Promise((done) => server.getConnections((_e, n) => done(n)));
+  try {
+    const hangup = new AbortController();
+    const gone = assert.rejects(callTool(server.address().port, 'obs', 'list_shells', {}, { signal: hangup.signal }));
+    await until(() => release);
+    hangup.abort();
+    await gone;
+    await until(async () => (await connections()) === 0);
+    release();
+    await r.settle();
+    assert.equal(r.observers.held('obs', 's1').from, 0);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+});
+
+// Invariant: a screen the text view cuts consumes nothing; a whole screen of a full-screen program consumes it and lifts the pause.
+test('a cut screen is not consumed, a whole full-screen one is', withTools({ observedMaxChars: 100 }, async (h) => {
+  // Rows that all differ, so the view cannot shorten them.
+  const rowsOf = (n, width) => Array.from({ length: n }, (_, i) => `${i}`.padEnd(width, '.')).join('\r\n');
+  for (const [name, size, text, whole] of [
+    ['cut', { cols: 300, rows: 70 }, rowsOf(69, 299), false],
+    ['whole', { cols: 80, rows: 24 }, rowsOf(20, 40), true],
+  ]) {
+    const s = await h.openAs('main', { name });
+    const shell = s.shell;
+    const page = await attach(h.plugin.port, shell, size);
+    await h.use('main', 'observe_shell', { shell, wake: 'output' });
+    s.term.ws.send(Buffer.from(`\x1b[?1049h${text}`), { binary: true });
+    await until(async () => (await paused(h, shell))[0] === true);
+    const { text: view } = await textOf(h, 'main', 'read_shell', { shell });
+    assert.equal(/earlier characters left out/.test(view), !whole, name);
+    assert.deepEqual(await paused(h, shell), [!whole], name);
+    page.ws.close();
+  }
+}));
+
+// Invariant: of a command's output the view cut, exactly the shown tail is consumed, at that command's positions.
+test('a cut command output consumes exactly the part shown', withTools({ argv: ['bash'], observedMaxChars: 100 }, async (h) => {
+  const s = await h.openAs('main');
+  const shell = s.shell;
+  await h.print(s, `${MARKS('P;0;0')}$ `);
+  await h.use('main', 'observe_shell', { shell });
+  const call = textOf(h, 'main', 'type_shell', { shell, text: 'x\n' });
+  await until(() => h.typed(s.term) === 'x\r');
+  s.term.ws.send(Buffer.from(`${MARKS('C')}${lines(600)}${MARKS('E')}${MARKS('P;0;0')}$ `));
+  assert.match((await call).text, /earlier characters left out/);
+  // The command's output is [2, 6002); the view shows its last RECENT_MAX_CHARS.
+  const to = 2 + 6000;
+  const held = async (since, until) => (await h.use('main', 'read_shell', { shell, since, until })).held?.from;
+  assert.equal(await held(0, to - RECENT_MAX_CHARS - 1), to - RECENT_MAX_CHARS - 1, 'the character before the shown part is not consumed');
+  assert.equal(await held(to - RECENT_MAX_CHARS - 1, to - RECENT_MAX_CHARS), to, 'the shown part was, up to the command\'s end and no further');
+}));
+
+test('waiting for a command after a killed full-screen program treats the shell as not full-screen', withTools({ argv: ['bash'] }, async (h) => {
+  const s = await h.openAs('main');
+  const shell = s.shell;
+  await h.print(s, `${MARKS('P;0;0')}$ ${MARKS('C')}\x1b[?1049hjunk${MARKS('E')}${MARKS('P;137;0')}$ `);
+  const call = h.use('main', 'type_shell', { shell, text: 'x\n', quietMs: 100 });
+  await until(() => h.typed(s.term) === 'x\r');
+  s.term.ws.send(Buffer.from(`${MARKS('C')}working\n`));
+  const typed = await call;
+  assert.deepEqual([typed.untracked, typed.running], [null, true]);
+  const waited = await h.use('main', 'wait_shell', { shell, command: true, since: typed.since, timeoutMs: 200 });
+  assert.deepEqual([waited.reason, waited.untracked], ['timeout', null]);
 }));

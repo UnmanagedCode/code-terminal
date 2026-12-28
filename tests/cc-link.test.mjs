@@ -60,3 +60,25 @@ test('while cc is away the delay doubles up to 8 s', async () => {
   link.close();
   assert.deepEqual(delays.slice(0, 7), [300, 600, 1200, 2400, 4800, 8000, 8000]);
 });
+
+// Invariant: closing during the reconnect delay leaves no timer, so no later connection and no hint.
+test('closing during the reconnect delay leaves nothing running', () => withLink(async ({ fake, clock, link, hints, hinted }) => {
+  await hinted(1);
+  fake.drop();
+  await until(() => clock.pending() === 1, 2000, 'the retry timer');
+  link.close();
+  assert.equal(clock.pending(), 0);
+  clock.advance(60_000);
+  assert.deepEqual([clock.pending(), fake.linkOpens.length, hints()], [0, 1, 1]);
+}));
+
+test('opening an open link makes no second connection', () => withLink(async ({ fake, link, hinted }) => {
+  let others = 0;
+  link.open(() => { others++; });
+  await hinted(1);
+  link.open(() => { others++; });
+  // A round trip on the first socket: a second one would have connected by now.
+  fake.hint();
+  await hinted(2);
+  assert.deepEqual([fake.linkOpens.length, fake.links.size, others], [1, 1, 0]);
+}));

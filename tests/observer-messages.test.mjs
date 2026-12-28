@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { REPORT_ITEMS_MAX, REPORT_TAIL_CHARS, endedBlock, newsBlock, screenNews } from '../lib/observerMessages.js';
 import { OutputLog } from '../lib/outputLog.js';
 import { RECENT_MAX_CHARS } from '../lib/toolViews.js';
+import { rig } from './observerRig.mjs';
 
 const RUNNING = { kind: 'running' };
 function shell(text, more = {}) {
@@ -119,5 +120,23 @@ test('no shell text once the shell is private', () => {
   const session = shell('secret\n', { name: 'secret name', access: 'private', state: { kind: 'exited', code: 0, signal: null } });
   for (const why of ['stopped', 'private', 'ended', 'unsupported']) {
     assert.doesNotMatch(endedBlock({ why, session, gaps: [[0, 7]], commands: [], position: 0, closed: false }), /secret/, why);
+  }
+});
+
+// Invariant: the position named to a stopped observer is where what it was told ends, or the shell's end when it was told all.
+test('a user\'s stop names the position up to which output was reported', async () => {
+  for (const [more, at] of [['later\n', 5], ['', 5]]) {
+    const r = rig();
+    const s = r.shell('s1', { marks: false });
+    r.observe(s, { wake: 'output', quietMs: 10 });
+    await s.print('told\n');
+    await r.advance(10);
+    await r.idle();
+    assert.equal(r.messages().length, 1);
+    await r.turn();
+    await s.print(more);
+    r.observers.userStop('s1', 'obs');
+    await r.idle();
+    assert.match(r.messages()[0], new RegExp(`the user stopped your observing\\. Output after position ${at} was not reported\\.`), JSON.stringify(more));
   }
 });

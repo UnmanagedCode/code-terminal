@@ -412,3 +412,124 @@ test('an answer of a turn that is over counts nothing', async () => {
     assert.equal(r.observers.held('obs', 's1').from, counts ? s.end : 0, name);
   }
 });
+
+// Holds the next screen a message takes; output printed until it is released is newer than the message's position.
+function holdScreen(s) {
+  const flush = s.session.flush.bind(s.session);
+  let release;
+  s.session.flush = (look) => (look ? new Promise((done) => { release = () => done(flush(look)); }) : flush());
+  return async (meanwhile) => {
+    assert.ok(release, 'the message is being built');
+    s.session.flush = flush;
+    await meanwhile();
+    release();
+  };
+}
+
+// Invariant: a message with a screen, or one that leaves an already seen screen out, marks nothing newer than its position as told.
+test('output newer than the screen of a message is told afterwards', async () => {
+  for (const seen of [false, true]) {
+    const r = rig();
+    const s = r.shell('s1', { marks: false });
+    r.observe(s, { wake: 'output', quietMs: 100 });
+    await s.print('before\n\x1b[?1049heditor');
+    if (seen) await r.observers.delivered(readSeen(s, { view: 'screen', from: null, fullScreen: true, position: s.end }), []);
+    await r.advance(100);
+    const release = holdScreen(s);
+    await r.idle();
+    await release(() => s.print(' NEWER'));
+    await r.settle();
+    const [first] = r.messages();
+    assert.match(first, /before/);
+    assert.equal(/Its screen/.test(first), !seen);
+    await r.advance(100);
+    const [second] = r.messages();
+    assert.match(second ?? '', /Its screen at position \d+:[^]*NEWER/, `seen: ${seen}`);
+  }
+});
+
+// Invariant: a skip drops the exit codes of what it skipped and no later ones; an own result drops those it returned and no others.
+test('skip with until and an own result remove only their own exit codes', async () => {
+  for (const [name, seen, left] of [
+    ['skip up to the first command', (c) => ({ mode: 'skip', from: null, position: c[0].to }), ['3', '4']],
+    ['own result of the second', (c) => ({ kind: 'own', reason: 'command', commands: [c[1]], from: c[1].from, position: c[1].to }), ['0', '4']],
+  ]) {
+    const r = rig();
+    const s = r.shell();
+    const commands = [];
+    s.session.onChange((what, c) => { if (what === 'finished') commands.push(c); });
+    r.observe(s);
+    for (const status of [0, 3, 4]) await s.run(`status ${status}\n`, status);
+    await r.observers.delivered(readSeen(s, seen(commands)), []);
+    await r.idle();
+    const [text] = r.messages();
+    assert.deepEqual([...text.matchAll(/^Exit code (\d+),/gm)].map((m) => m[1]), left, name);
+  }
+});
+
+test('a call hung up during the session listing consumes nothing', async () => {
+  const r = rig();
+  const s = r.shell('s1', { marks: false });
+  r.observe(s);
+  await s.print('abc\n');
+  let release;
+  const listing = r.listing;
+  r.listing = () => new Promise((done) => { release = () => done(listing()); });
+  const hangup = new AbortController();
+  const counted = r.observers.delivered(readSeen(s, { from: 0, position: s.end }), [[0, s.end]], hangup.signal);
+  hangup.abort();
+  release();
+  await counted;
+  assert.equal(r.observers.held('obs', 's1').from, 0);
+});
+
+// Invariant: a session that is gone leaves no observation and no untold ending, and the link closes unless another observes.
+test('nothing remains of a session that is gone', async () => {
+  for (const another of [false, true]) {
+    const r = rig();
+    const a = r.shell('s1');
+    const b = r.shell('s2');
+    r.observe(a);
+    r.observe(b);
+    if (another) r.observe(a, { id: 'two' });
+    r.observers.userStop('s1', 'obs');
+    await r.settle();
+    const [row] = r.rows.splice(0, 1);
+    await r.hint();
+    assert.equal(r.observers.observing('obs', 's2'), false);
+    assert.equal(r.link.opened, another);
+    // Listed idle again, it is told nothing: the ending went with it.
+    r.rows.push({ ...row, status: 'idle' });
+    await r.hint();
+    assert.deepEqual(r.messages(), []);
+  }
+});
+
+// Invariant: what is consumed, or held only for an observer that ended, is released once the buffer keeps more than its limit.
+test('consumed output past the limit is released, also when the slowest observer ends', async () => {
+  const r = rig({ maxChars: 100 });
+  const s = r.shell('s1', { marks: false });
+  r.observe(s);
+  r.observe(s, { id: 'two' });
+  await s.print('x'.repeat(1000));
+  const read = (id, from, to) => r.observers.delivered(readSeen(s, { id, from, position: to }), [[from, to]]);
+  await read('obs', 0, 1000);
+  assert.equal(s.session.output.start, 0, 'held for the other one');
+  await read('two', 0, 600);
+  assert.equal(s.session.output.start, 600, 'no more output was needed to release it');
+  r.observers.stopObserving('two', 's1');
+  assert.equal(s.session.output.start, 900);
+});
+
+test('switching to output before the first prompt never ends it as unable to report commands', async () => {
+  const r = rig();
+  const s = r.shell('s1', { marks: false });
+  r.observe(s);
+  r.observe(s, { wake: 'output', quietMs: 100 });
+  await r.advance(FIRST_PROMPT_MS);
+  await s.print('\x1b]7717;42;U\x07text');
+  assert.equal(r.observers.observing('obs', 's1'), true);
+  await r.idle();
+  await r.advance(100);
+  assert.doesNotMatch(r.messages().join(), /cannot report finished commands/);
+});

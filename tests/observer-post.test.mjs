@@ -274,3 +274,146 @@ test('a renamed session shows its new name', async () => {
   await r.hint();
   assert.equal(s.session.info.observers[0].label, 'new name');
 });
+
+// Makes the next send hang; the returned function confirms it, and sends after it go through at once.
+function holdSend(r) {
+  let release;
+  r.send = () => new Promise((done) => { release = done; });
+  return async () => {
+    assert.ok(release, 'a send is under way');
+    r.send = () => {};
+    release();
+    await r.settle();
+  };
+}
+
+// Invariant: output that came while a message was sent wakes afterwards, whether its silence ended during the send or not.
+test('output during a send wakes the observer afterwards without printing again', async () => {
+  for (const silentDuringSend of [false, true]) {
+    const r = rig();
+    const s = r.shell('s1', { marks: false });
+    r.observe(s, { wake: 'output', quietMs: 100 });
+    await r.idle();
+    const release = holdSend(r);
+    await s.print('first\n');
+    await r.advance(100);
+    r.messages();
+    await s.print('second\n');
+    if (silentDuringSend) await r.advance(100);
+    await release();
+    if (!silentDuringSend) await r.advance(100);
+    const [text, ...more] = r.messages();
+    assert.match(text, /second/, `${silentDuringSend}`);
+    assert.doesNotMatch(text, /first/);
+    assert.deepEqual(more, []);
+  }
+});
+
+// Invariant: a hint that comes while a send runs is acted on after it, so no second hint is needed.
+test('a turn that ends during a running send gets its news without another hint', async () => {
+  const r = rig({ maxChars: 100 });
+  Object.assign(r.rows[0], { backend: 'b', model: 'm' });
+  const s = r.shell('s1', { marks: false });
+  r.observe(s);
+  await r.settle();
+  let answer;
+  r.cc.modelSettings = () => new Promise((done) => { answer = () => done({ customModels: [{ backend: 'b', model: 'm', midTurnSteering: false }], ollamaCloudModels: [] }); });
+  await s.print('x'.repeat(200));
+  assert.ok(answer, 'the send is deciding, on a row that is mid-turn');
+  await r.idle();
+  answer();
+  await r.settle();
+  assert.match(r.messages().join(), /read buffer .* is full/);
+});
+
+test('observing one shell keeps the untold ending of another', async () => {
+  const r = rig();
+  const a = r.shell('s1');
+  const b = r.shell('s2');
+  r.observe(a);
+  r.observers.userStop('s1', 'obs');
+  await r.settle();
+  r.observe(b);
+  await r.idle();
+  assert.match(r.messages().join(), /Shell `s1`: the user stopped your observing/);
+});
+
+// Invariant: a listing asked for while one is under way is fetched after the question, never answered from the older one.
+test('an answer is judged by rows fetched after it, not by a fetch already under way', async () => {
+  const r = rig();
+  const s = r.shell('s1', { marks: false });
+  r.observe(s);
+  await s.print('abc\n');
+  const fetches = [];
+  r.listing = () => {
+    const rows = structuredClone(r.rows);
+    return new Promise((done) => fetches.push(() => done(rows)));
+  };
+  r.link.hint();
+  r.rows[0].status = 'idle';
+  const counted = r.observers.delivered(readSeen(s, { from: 0, position: s.end }), [[0, s.end]]);
+  for (let i = 0; i < 3; i++) {
+    await r.settle();
+    fetches.shift()?.();
+  }
+  await counted;
+  assert.equal(r.observers.held('obs', 's1').from, 0);
+});
+
+// Invariant: when the listing fails as a session ends, the retry alone ends its observing: there is nothing to send that would.
+test('a failed look is retried also when there is nothing to send', async () => {
+  const r = rig();
+  const s = r.shell();
+  r.observe(s);
+  await r.settle();
+  const listing = r.listing;
+  r.rows.splice(0, 1);
+  r.listing = async () => { throw new Error('down'); };
+  await r.hint();
+  assert.equal(r.observers.observing('obs', 's1'), true);
+  r.listing = listing;
+  await r.advance(RETRY_MS);
+  assert.equal(r.observers.observing('obs', 's1'), false);
+});
+
+// Invariant: a notice confirmed after its pause ended counts for that pause only.
+test('a late confirmed notice does not silence the next pause', async () => {
+  for (const nextBegunAlready of [false, true]) {
+    const r = rig({ maxChars: 100 });
+    const s = r.shell('s1', { marks: false });
+    r.observe(s);
+    const release = holdSend(r);
+    await s.print('x'.repeat(200));
+    assert.equal(r.messages().length, 1);
+    await r.observers.delivered(readSeen(s, { from: 0, position: s.end }), [[0, s.end]]);
+    assert.equal(r.observers.paused('obs', 's1'), false);
+    if (nextBegunAlready) await s.print('y'.repeat(200));
+    await release();
+    if (!nextBegunAlready) await s.print('y'.repeat(200));
+    const [text, ...more] = r.messages();
+    assert.match(text, /positions 200 to 400/, `${nextBegunAlready}`);
+    assert.deepEqual(more, []);
+  }
+});
+
+test('an observation that ends while its message is built is reported once', async () => {
+  const r = rig();
+  const s = r.shell('s1', { marks: false });
+  r.observe(s, { wake: 'output', quietMs: 10 });
+  await s.print('tick\n');
+  await r.advance(10);
+  let release;
+  const flush = s.session.flush.bind(s.session);
+  s.session.flush = (look) => (look ? new Promise((done) => { release = () => done(flush(look)); }) : flush());
+  await r.idle();
+  assert.ok(release, 'the message is being built');
+  s.session.flush = flush;
+  r.observers.userStop('s1', 'obs');
+  release();
+  await r.settle();
+  await r.idle();
+  const [text, ...more] = r.messages();
+  assert.deepEqual(more, []);
+  assert.equal(text.match(/Shell `s1`/g).length, 1, text);
+  assert.match(text, /the user stopped your observing/);
+});

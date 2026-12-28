@@ -601,6 +601,20 @@ describe('TerminalPane', () => {
       expect(!!document.activeElement?.closest('.pane-terminal')).toBe(focuses);
     });
 
+    // Invariant: a tap on a banner's button that took focus from the terminal gives it back.
+    test('a banner\'s button tapped from the terminal returns focus to it', async () => {
+      gone();
+      await attach([{ ...BUILD, paused: true }]);
+      const inTerminal = () => !!document.activeElement?.closest('.pane-terminal');
+      (document.querySelector('.pane-terminal textarea') as HTMLTextAreaElement).focus();
+      const stop = within(banners()[0]).getByRole('button', { name: 'Stop observing' });
+      fireEvent.pointerDown(stop);
+      stop.focus();
+      expect(inTerminal()).toBe(false);
+      fireEvent.click(stop, { detail: 1 });
+      expect(inTerminal()).toBe(true);
+    });
+
     test('no banner once the pane is not attached to a running shell', async () => {
       await attach([{ ...BUILD, paused: true }]);
       act(() => handlers!.onState({ kind: 'exited', code: 0, signal: null }));
