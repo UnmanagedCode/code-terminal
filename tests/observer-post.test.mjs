@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { RETRY_MS } from '../lib/observerPost.js';
 import { Refusal } from '../lib/refusal.js';
-import { readSeen, rig } from './observerRig.mjs';
+import { newOutput, readSeen, rig } from './observerRig.mjs';
 
 const NOTICE = 'Automatic message from Code Terminal, not from the user. Your read buffer for shell `s1` is full: positions 0 to 200 are waiting to be consumed. The terminal is paused until then.';
 
@@ -49,7 +49,7 @@ test('the notice is sent mid-turn only where the model takes it', async () => {
   }
 });
 
-// Invariant: an observer that ends its turn without reading is still woken once with the news.
+// Invariant: an observer that ends its turn without reading is still woken once with the news, and that message lifts no pause.
 test('after the notice the held news still comes once', async () => {
   const r = rig({ maxChars: 100 });
   const s = r.shell('s1', { marks: false });
@@ -58,9 +58,17 @@ test('after the notice the held news still comes once', async () => {
   await r.advance(100);
   assert.equal(r.messages().length, 1);
   await r.idle();
-  assert.match(r.messages()[0], /running: new output\./);
+  assert.match(r.messages()[0], /Shell `s1`: new output at positions 0 to 200\./);
+  assert.deepEqual([r.observers.paused('obs', 's1'), s.upstream.paused], [true, true]);
   await r.idle();
-  assert.deepEqual(r.messages(), []);
+  await s.print('more');
+  await r.advance(100);
+  assert.doesNotMatch(r.messages().join(), /is full/, 'one notice for one pause');
+  await r.turn();
+  await r.observers.delivered(readSeen(s, { from: 0, position: 200 }), [[0, 200]]);
+  assert.equal(r.observers.paused('obs', 's1'), true, 'in part is not all');
+  await r.observers.delivered(readSeen(s, { from: 200, position: s.end }), [[200, s.end]]);
+  assert.deepEqual([r.observers.paused('obs', 's1'), s.upstream.paused], [false, false]);
 });
 
 test('news during a turn comes as one message after it, and a rewind is neither an end nor the time to send', async () => {
@@ -76,7 +84,7 @@ test('news during a turn comes as one message after it, and a rewind is neither 
   await r.status('obs', 'idle', { rewriteBlocksPrompts: false });
   const [text, ...more] = r.messages();
   assert.deepEqual(more, []);
-  assert.ok(text.includes('one\n') && text.includes('two\n'), text);
+  assert.ok(newOutput(s, text).includes('one\n') && newOutput(s, text).includes('two\n'), text);
 });
 
 test('a crashed session is an end', async () => {
@@ -103,7 +111,7 @@ test('a refused or unknown send is repeated after RETRY_MS or at the next listin
       r.send = () => {};
       await again(r);
       const [text] = r.messages();
-      assert.ok(text.includes('kept\n') && text.includes('later\n'), `${name} ${code}: ${text}`);
+      assert.ok(newOutput(s, text).includes('kept\n') && newOutput(s, text).includes('later\n'), `${name} ${code}: ${text}`);
       await r.advance(RETRY_MS);
       await r.hint();
       assert.deepEqual(r.messages(), []);
@@ -125,7 +133,7 @@ test('output that arrives while a message is in flight is the next news', async 
   release();
   await r.settle();
   const [text] = r.messages();
-  assert.ok(text.includes('second\n') && !text.includes('first\n'), text);
+  assert.ok(newOutput(s, text).includes('second\n') && !newOutput(s, text).includes('first\n'), text);
 });
 
 test('a refetch that fails is tried again', async () => {
@@ -221,36 +229,11 @@ test('a shell that ends while a message is in flight does not repeat it', async 
   arrive();
   await r.settle();
   const [first, second] = r.messages();
-  assert.match(first, /Exit code 0[^]*built/);
+  assert.match(first, /Exit code 0/);
+  assert.match(newOutput(s, first), /built/);
   assert.match(second, /has ended/);
-  assert.doesNotMatch(second, /built|Exit code 0, output/);
-});
-
-// Invariant: a command whose result the observer got while a message was being built does not break the message.
-test('finished commands taken during the screen flush leave the rest of the message', async () => {
-  const r = rig();
-  const a = r.shell('s1');
-  const b = r.shell('s2', { marks: false });
-  r.observe(a);
-  r.observe(b, { wake: 'output', quietMs: 10 });
-  await a.run('built\n');
-  await b.print('tick\n');
-  await r.advance(10);
-  let release;
-  const flush = b.session.flush.bind(b.session);
-  // Holds only the call that takes a screen; the rig's own flushes go on.
-  b.session.flush = (look) => (look ? new Promise((done) => { release = () => done(flush(look)); }) : flush());
-  await r.idle();
-  assert.ok(release, 'the message is being built');
-  b.session.flush = flush;
-  await r.turn(); // The session calls a tool before the message is built.
-  await r.observers.delivered(readSeen(a, { mode: 'skip', from: null, position: a.end }), []);
-  release();
-  await r.settle();
-  assert.equal(r.log.length, 0, r.log.join());
-  const [text] = r.messages();
-  assert.match(text, /tick/);
-  assert.doesNotMatch(text, /built/);
+  assert.doesNotMatch(newOutput(s, second), /built/);
+  assert.doesNotMatch(second, /Exit code 0, output/);
 });
 
 // Invariant: a session that observes again is not told afterwards that its observing was stopped.
@@ -303,8 +286,7 @@ test('output during a send wakes the observer afterwards without printing again'
     await release();
     if (!silentDuringSend) await r.advance(100);
     const [text, ...more] = r.messages();
-    assert.match(text, /second/, `${silentDuringSend}`);
-    assert.doesNotMatch(text, /first/);
+    assert.equal(newOutput(s, text), 'second\n', `${silentDuringSend}`);
     assert.deepEqual(more, []);
   }
 });
@@ -396,28 +378,6 @@ test('a late confirmed notice does not silence the next pause', async () => {
   }
 });
 
-test('an observation that ends while its message is built is reported once', async () => {
-  const r = rig();
-  const s = r.shell('s1', { marks: false });
-  r.observe(s, { wake: 'output', quietMs: 10 });
-  await s.print('tick\n');
-  await r.advance(10);
-  let release;
-  const flush = s.session.flush.bind(s.session);
-  s.session.flush = (look) => (look ? new Promise((done) => { release = () => done(flush(look)); }) : flush());
-  await r.idle();
-  assert.ok(release, 'the message is being built');
-  s.session.flush = flush;
-  r.observers.userStop('s1', 'obs');
-  release();
-  await r.settle();
-  await r.idle();
-  const [text, ...more] = r.messages();
-  assert.deepEqual(more, []);
-  assert.equal(text.match(/Shell `s1`/g).length, 1, text);
-  assert.match(text, /the user stopped your observing/);
-});
-
 // Invariant: once held news was sent, the session no longer waits: later output wakes it with no hint from cc.
 test('after held news was sent, later output wakes without a hint', async () => {
   const r = rig();
@@ -430,5 +390,5 @@ test('after held news was sent, later output wakes without a hint', async () => 
   assert.equal(r.messages().length, 1);
   await s.print('later\n');
   await r.advance(100);
-  assert.match(r.messages().join(), /later/);
+  assert.equal(newOutput(s, r.messages().join()), 'later\n');
 });

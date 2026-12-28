@@ -4,7 +4,7 @@ import { FIRST_PROMPT_MS } from '../lib/commandTracker.js';
 import { BUSY_REPORT_MS } from '../lib/observers.js';
 import { LOG_MAX_CHARS } from '../lib/outputLog.js';
 import { QUIET_SETTLED_MS } from '../lib/shellType.js';
-import { PROMPT, readSeen, rig } from './observerRig.mjs';
+import { PROMPT, namedRanges, newOutput, readSeen, rig } from './observerRig.mjs';
 
 const lines = (n) => Array.from({ length: n }, (_, i) => `line ${i}\n`).join('');
 const paused = (r, s, id = 'obs') => [r.observers.paused(id, s.session.id), s.upstream.paused];
@@ -22,9 +22,10 @@ test('each finished command wakes the observer once, after its turn', async () =
   await r.idle();
   const [text, ...more] = r.messages();
   assert.deepEqual(more, []);
-  assert.ok(text.includes('Shell `s1` (dev server), running: 2 commands finished.'), text);
+  assert.ok(text.includes('Shell `s1` (dev server): 2 commands finished.'), text);
   assert.match(text, /Exit code 0, .*\nExit code 1, /);
-  assert.ok(text.includes('one\n') && text.includes('two\n') && !text.includes('before registering'), text);
+  const output = newOutput(s, text);
+  assert.ok(output.includes('one\n') && output.includes('two\n') && !output.includes('before registering'), output);
   await r.idle();
   assert.deepEqual(r.messages(), []);
 });
@@ -37,8 +38,8 @@ test('a command running at registration is reported when it finishes, with the o
   await r.idle();
   await s.print('late\n\x1b]7717;42;E\x07\x1b]7717;42;P;0;0\x07$ ');
   const [text] = r.messages();
-  assert.match(text, /late/);
-  assert.doesNotMatch(text, /early/);
+  assert.match(newOutput(s, text), /late/);
+  assert.doesNotMatch(newOutput(s, text), /early/);
 });
 
 // Invariant: new output is told after the silence, or once a minute from a program that never falls silent.
@@ -82,7 +83,7 @@ test("after an own call that ended with a command, the prompt right after it doe
   await s.print('job done\n');
   await r.advance(100);
   const [text] = r.messages();
-  assert.ok(text.includes(`${PROMPT}job done`), text);
+  assert.equal(newOutput(s, text), `${PROMPT}job done\n`);
 });
 
 test('output told before the own call still wakes after it', async () => {
@@ -96,8 +97,7 @@ test('output told before the own call still wakes after it', async () => {
   await r.idle();
   await r.advance(100);
   const [text] = r.messages();
-  assert.match(text, /the job said this/);
-  assert.doesNotMatch(text, /mine/);
+  assert.equal(newOutput(s, text), 'the job said this\n');
 });
 
 // Invariant: what the observer was returned never wakes it again, and what it did not consume stays held.
@@ -141,13 +141,13 @@ test('a full-screen result does not cover what was printed before the switch', a
     await r.idle();
     await r.advance(100);
     const [text] = r.messages();
-    assert.match(text, /Positions 0 to 12:\n---\nFATAL: disk\n/, fields.kind);
-    assert.doesNotMatch(text, /editor/);
+    assert.equal(newOutput(s, text), 'FATAL: disk\n', fields.kind);
+    assert.doesNotMatch(text, /full-screen program/);
   }
 });
 
 // Invariant: once the shell shows a prompt, output is ordinary output, also when a full-screen program died and left
-// its screen showing: it is quoted, no screen stands for it, and a screen result covers none of it.
+// its screen showing: its positions are named, no screen stands for it, and a screen result covers none of it.
 test('a full-screen program that died does not hide what follows it', async () => {
   for (const wake of ['commands', 'output']) {
     const r = rig({ maxChars: 100_000 });
@@ -163,11 +163,51 @@ test('a full-screen program that died does not hide what follows it', async () =
     await r.idle();
     await r.advance(100);
     const [text] = r.messages();
-    assert.match(text, /ERROR 3 tests failed/, wake);
-    assert.doesNotMatch(text, /Its screen/, wake);
+    assert.match(newOutput(s, text), /ERROR 3 tests failed/, wake);
+    assert.doesNotMatch(text, /returns its screen/, wake);
+    assert.match(text, /reads as fragments\./, wake);
     // The next full-screen program is one again.
     await s.print('\x1b[?1049heditor');
     assert.equal(s.session.screen().fullScreen, true, wake);
+  }
+});
+
+// Invariant: a message about finished commands names all it marks as told, also with a full-screen program showing
+// by the time it is built: what came after the command stays untold and is named later. A command that was itself
+// full-screen ends where its screen did, and what it drew is named like any other output.
+test('finished commands are told as such while a later full-screen program shows', async () => {
+  for (const [name, output, fullScreen] of [['a plain command', 'one\n', false], ['a full-screen command', '\x1b[?1049hvim\x1b[?1049l', true]]) {
+    const r = rig();
+    const s = r.shell();
+    const commands = [];
+    s.session.onChange((what, c) => { if (what === 'finished') commands.push(c); });
+    const from = s.end;
+    r.observe(s);
+    await s.run(output);
+    await s.print('\x1b]7717;42;C\x07\x1b[?1049heditor');
+    assert.equal(s.session.output.screenShows, true, name);
+    const [{ to }] = commands;
+    assert.equal(s.session.output.screenFrom(to) < to, fullScreen, `${name}: the command ends where its screen did`);
+    await r.idle();
+    const [first, ...more] = r.messages();
+    assert.deepEqual(more, [], name);
+    assert.match(first, /: 1 command finished\.\nExit code 0, [^\n]*\nAll new output: positions \d+ to \d+\./, name);
+    assert.doesNotMatch(first, /full-screen program has new output/, name);
+    assert.deepEqual(namedRanges('s1', first), [[from, to]], name);
+    assert.equal(first.endsWith('reads as fragments.'), fullScreen, name);
+    if (fullScreen) assert.match(newOutput(s, first), /vim/);
+
+    await s.print(`\x1b[?1049l\x1b]7717;42;E\x07\x1b]7717;42;P;0;0\x07${PROMPT}`);
+    const [second] = r.messages();
+    const end = commands[1].to;
+    assert.deepEqual(namedRanges('s1', second), [[to, end]], name);
+    assert.match(newOutput(s, second), /editor/, name);
+
+    await r.turn();
+    for (const [a, b] of [first, second].flatMap((m) => namedRanges('s1', m))) {
+      await r.observers.delivered(readSeen(s, { from: a, position: b }), [[a, b]]);
+    }
+    assert.equal(r.observers.held('obs', 's1').from, end, name);
   }
 });
 
@@ -188,8 +228,8 @@ test('an own call that opened a full-screen program leaves only what came before
     const messages = r.messages();
     assert.equal(messages.length, earlier ? 1 : 0, name);
     if (earlier) {
-      assert.match(messages[0], /before/);
-      assert.doesNotMatch(messages[0], /vim notes|editor/);
+      assert.equal(newOutput(s, messages[0]), earlier, name);
+      assert.doesNotMatch(messages[0], /full-screen program/, name);
     }
   }
 });
@@ -224,7 +264,7 @@ test('a finished command stays due after read_shell, not after an own result or 
     await r.idle();
     const sent = r.messages();
     assert.equal(sent.length, told ? 1 : 0, name);
-    if (told) assert.match(sent[0], /Exit code 0, [^\n]*\nNo other new output\./);
+    if (told) assert.match(sent[0], /Exit code 0, [^\n]*\nNo new output\./);
   }
 });
 
@@ -268,7 +308,7 @@ test('one session observing two shells gets one message', async () => {
   await r.idle();
   const [text, ...more] = r.messages();
   assert.deepEqual(more, []);
-  assert.ok(text.includes('in a\n') && text.includes('in b\n'), text);
+  assert.ok(newOutput(a, text).includes('in a\n') && newOutput(b, text).includes('in b\n'), text);
 });
 
 test('registering again changes the choice, keeping what was told, and never doubles', async () => {
@@ -280,7 +320,7 @@ test('registering again changes the choice, keeping what was told, and never dou
   assert.equal(s.session.info.observers.length, 1);
   await r.idle();
   await r.advance(100);
-  assert.deepEqual(r.messages().map((t) => t.includes('unreported')), [true]);
+  assert.deepEqual(r.messages().map((t) => newOutput(s, t)), ['unreported\n']);
   await s.run('cmd\n');
   r.observe(s);
   await r.advance(60_000);
@@ -294,7 +334,7 @@ test('every ending releases the terminal and tells what it should', async () => 
     ['user stop', (r, s) => assert.equal(r.observers.userStop(s.session.id, 'obs'), true), /the user stopped your observing\. Output after position \d+ was not reported\./],
     ['private', (_r, s) => s.session.setAccess('private'), /is private now, which ended your observing\./],
     ['exit', (_r, s) => s.exit(3), /has ended: exited \(code 3\)\. Your observing ended with it\./],
-    ['closed pane', (_r, s) => s.kill(), /has ended: ended\..*discarded with the shell/s],
+    ['closed pane', (_r, s) => s.kill(), /has ended: ended\..*It was closed: output you have not read is gone\./s],
     ['session ended', (r) => { r.rows = []; return r.hint(); }, null],
   ];
   for (const [name, cause, told] of endings) {
@@ -413,41 +453,6 @@ test('an answer of a turn that is over counts nothing', async () => {
   }
 });
 
-// Holds the next screen a message takes; output printed until it is released is newer than the message's position.
-function holdScreen(s) {
-  const flush = s.session.flush.bind(s.session);
-  let release;
-  s.session.flush = (look) => (look ? new Promise((done) => { release = () => done(flush(look)); }) : flush());
-  return async (meanwhile) => {
-    assert.ok(release, 'the message is being built');
-    s.session.flush = flush;
-    await meanwhile();
-    release();
-  };
-}
-
-// Invariant: a message with a screen, or one that leaves an already seen screen out, marks nothing newer than its position as told.
-test('output newer than the screen of a message is told afterwards', async () => {
-  for (const seen of [false, true]) {
-    const r = rig();
-    const s = r.shell('s1', { marks: false });
-    r.observe(s, { wake: 'output', quietMs: 100 });
-    await s.print('before\n\x1b[?1049heditor');
-    if (seen) await r.observers.delivered(readSeen(s, { view: 'screen', from: null, fullScreen: true, position: s.end }), []);
-    await r.advance(100);
-    const release = holdScreen(s);
-    await r.idle();
-    await release(() => s.print(' NEWER'));
-    await r.settle();
-    const [first] = r.messages();
-    assert.match(first, /before/);
-    assert.equal(/Its screen/.test(first), !seen);
-    await r.advance(100);
-    const [second] = r.messages();
-    assert.match(second ?? '', /Its screen at position \d+:[^]*NEWER/, `seen: ${seen}`);
-  }
-});
-
 // Invariant: a skip drops the exit codes of what it skipped and no later ones; an own result drops those it returned and no others.
 test('skip with until and an own result remove only their own exit codes', async () => {
   for (const [name, seen, left] of [
@@ -546,4 +551,165 @@ test('a command finished just before the shell exits keeps its exit code in the 
   const [text, ...more] = r.messages();
   assert.deepEqual(more, []);
   assert.match(text, /has ended: exited \(code 0\)[^]*\nExit code 3, /);
+});
+
+const MARKER = 'MARKER-7f3a';
+const PRINTED = `\x1b]0;${MARKER}\x07${MARKER}\n`;
+
+// Invariants: no message holds terminal output, the title included, and sending one consumes nothing.
+test('a message holds no output and consumes none, whatever its news', async () => {
+  const kinds = [
+    // [name, wake, what happens, what the message says]
+    ['commands', 'commands', (s) => s.run(PRINTED), /1 command finished\./],
+    ['output', 'output', (s) => s.print(PRINTED), /: new output at positions /],
+    ['full screen', 'output', (s) => s.print(`${PRINTED}\x1b[?1049h${PRINTED}`), /returns its screen while it shows\./],
+    ['notice', 'output', (s) => s.print(PRINTED.repeat(100)), /is full/],
+    ['exit', 'commands', async (s) => { await s.run(PRINTED, 2); await s.exit(1); }, /has ended: exited \(code 1\)/],
+    ['closed', 'commands', async (s) => { await s.run(PRINTED, 2); s.kill(); }, /It was closed/],
+    ['user stop', 'output', async (s, r) => { await s.print(PRINTED); r.observers.userStop('s1', 'obs'); }, /the user stopped/],
+    ['private', 'output', async (s) => { await s.print(PRINTED); s.session.setAccess('private'); }, /is private now/],
+    ['unsupported', 'commands', (s) => s.print(`${PRINTED}\x1b]7717;42;U\x07more`), /cannot report finished commands/],
+  ];
+  for (const [name, wake, happen, says] of kinds) {
+    const r = rig({ maxChars: 500 });
+    const s = r.shell('s1', { marks: name !== 'unsupported' });
+    const from = s.end;
+    r.observe(s, { wake, quietMs: 100 });
+    // Everything happens during the turn, so it comes as one message; only the notice goes then.
+    await happen(s, r);
+    await r.advance(100);
+    if (name !== 'notice') await r.idle();
+    const [text, ...more] = r.messages();
+    assert.deepEqual(more, [], name);
+    assert.match(text ?? '', says, name);
+    assert.doesNotMatch(text, new RegExp(MARKER), name);
+    if (r.observers.observing('obs', 's1')) {
+      assert.equal(r.observers.held('obs', 's1').from, from, name);
+      assert.match(s.text(from), new RegExp(MARKER), name);
+    }
+  }
+});
+
+// Invariant: the named ranges are exactly the output not told before: nothing missing, nothing an own call returned or peeked.
+test('a message names exactly what the observer was not told', async () => {
+  const r = rig();
+  const s = r.shell('s1', { marks: false });
+  r.observe(s, { wake: 'output', quietMs: 100 });
+  const own = async (text, fields, shown = true) => {
+    const from = s.end;
+    await s.print(text);
+    await r.observers.delivered(readSeen(s, { from, position: s.end, ...fields }), shown ? [[from, s.end]] : []);
+  };
+  await s.print('first\n');
+  await own('consumed\n');
+  await s.print('second\n');
+  await own('peeked\n', { mode: 'peek' });
+  await s.print('third\n');
+  await r.idle();
+  await r.advance(100);
+  const [text] = r.messages();
+  assert.equal(newOutput(s, text), 'first\nsecond\nthird\n');
+});
+
+// Invariant: news is sent once, read or not; the next message names only what came after it.
+test('news that is never read is not sent again', async () => {
+  const r = rig();
+  const s = r.shell('s1', { marks: false });
+  r.observe(s, { wake: 'output', quietMs: 100 });
+  await r.idle();
+  await s.print('one\n');
+  await r.advance(100);
+  assert.deepEqual(r.messages().map((t) => newOutput(s, t)), ['one\n']);
+  await r.hint();
+  await r.turn();
+  await r.idle();
+  await r.advance(3 * BUSY_REPORT_MS);
+  assert.deepEqual(r.messages(), []);
+  await s.print('two\n');
+  await r.advance(100);
+  assert.deepEqual(r.messages().map((t) => newOutput(s, t)), ['two\n']);
+  assert.equal(r.observers.held('obs', 's1').from, 0);
+});
+
+// Invariant: a full-screen program that shows is told as its screen, what came before it separately, and a seen screen not again.
+test('a showing full-screen program leads to the screen hint', async () => {
+  const r = rig();
+  const s = r.shell('s1', { marks: false });
+  r.observe(s, { wake: 'output', quietMs: 100 });
+  await r.idle();
+  const news = async () => {
+    await r.advance(100);
+    const [text = '', ...more] = r.messages();
+    assert.deepEqual(more, []);
+    return text.slice(text.indexOf('\n\n') + 2);
+  };
+  const hint = (from) => `Shell \`s1\`: a full-screen program has new output at positions ${from} to ${s.end}. That reads as fragments: read_shell without since returns its screen while it shows.`;
+
+  await s.print('before\n\x1b[?1049heditor');
+  assert.equal(await news(), `${hint(7)}\nNew output before it: positions 0 to 7.`);
+  const told = s.end;
+  await s.print(' more');
+  assert.equal(await news(), hint(told), 'what was told is not named again');
+
+  await s.print(' seen');
+  await r.turn();
+  await r.observers.delivered(readSeen(s, { view: 'screen', from: null, fullScreen: true, position: s.end }), []);
+  await r.idle();
+  assert.equal(await news(), '');
+});
+
+// Invariant: a closed shell's ending names no new output, which is gone, but keeps the exit codes; an open ended one's ranges read back.
+test('an ending names positions only while they can be read', async () => {
+  for (const closed of [false, true]) {
+    const r = rig();
+    const s = r.shell();
+    r.observe(s);
+    await s.run('built\n', 3);
+    await s.print('left over\n');
+    if (closed) s.kill();
+    else await s.exit(0);
+    await r.settle();
+    await r.idle();
+    const [text] = r.messages();
+    assert.match(text, /\nExit code 3, output at positions \d+ to \d+\./);
+    if (closed) {
+      assert.match(text, /It was closed: output you have not read is gone\.$/);
+      assert.doesNotMatch(text, /new output/i);
+    } else assert.match(newOutput(s, text), /built\n[^]*left over\n$/);
+  }
+});
+
+// Invariant: a message names all it marks as told, so reading what messages named leaves nothing held, also when
+// the full-screen program it told of is gone or replaced by the first read.
+test('the output of a showing full-screen program can be read by the named positions after it is gone', async () => {
+  for (const [name, meanwhile] of [
+    ['it quit', (s) => s.print('\x1b[?1049lafter\n')],
+    // The next prompt of a command ends the screen it left.
+    ['it crashed', (s) => s.print(`\x1b]7717;42;P;137;0\x07${PROMPT}`)],
+    ['another started', (s) => s.print('\x1b[?1049l\x1b[?1049hsecond')],
+  ]) {
+    const r = rig();
+    const s = r.shell();
+    const from = s.end;
+    r.observe(s, { wake: 'output', quietMs: 100 });
+    await r.idle();
+    const sent = async () => {
+      await r.advance(100);
+      const [text, ...more] = r.messages();
+      assert.deepEqual(more, [], name);
+      return text;
+    };
+    await s.print('before\n\x1b[?1049heditor');
+    const first = await sent();
+    assert.equal(newOutput(s, first), s.text(from), name);
+    const told = s.end;
+    await meanwhile(s);
+    const second = await sent();
+    assert.equal(newOutput(s, second), s.text(told), name);
+    await r.turn();
+    for (const [a, b] of [first, second].flatMap((m) => namedRanges('s1', m))) {
+      await r.observers.delivered(readSeen(s, { from: a, position: b }), [[a, b]]);
+    }
+    assert.equal(r.observers.held('obs', 's1').from, s.end, name);
+  }
 });

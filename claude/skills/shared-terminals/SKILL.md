@@ -47,7 +47,7 @@ return r.text.split('\n').filter((line) => line.includes('ERROR'));
 ## Observing
 Stop observing (`stop: true`) once you no longer need the shell.
 
-A full read buffer, or more output than a message shows, is read in pieces with `run_code`, as in this search:
+Read a full buffer, or a long range that a message names, in pieces with `run_code`, as in this search:
 ```js
 const shell = '3f9a1c07';
 let since = 10420;

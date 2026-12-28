@@ -118,7 +118,7 @@
       },
       {
         "name": "observe_shell",
-        "description": "Be woken by what happens in a shell from now on, without holding a turn open. Returns at once: end your turn, and a message comes when there is news; news during a turn comes as one message after it. Use wait_shell when you need the outcome within this turn. Output is held until you have consumed it (read_shell, `mode`). When too much is held, the terminal pauses, and with it a program that keeps printing, until you have consumed all of it. Calling again changes your choice.",
+        "description": "Be woken by what happens in a shell from now on, without holding a turn open. Returns at once: end your turn, and a message with exit codes and output positions comes when there is news; news during a turn comes as one message after it. Use wait_shell when you need the outcome within this turn. Output is held until you have consumed it (read_shell, `mode`). When too much is held, the terminal pauses, and with it a program that keeps printing, until you have consumed all of it. Calling again changes your choice.",
         "inputSchema": {
           "type": "object",
           "properties": {

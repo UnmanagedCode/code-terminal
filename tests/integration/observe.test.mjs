@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { startScratchCc, startSession, useTool } from '../../harness/scratch-cc.mjs';
 import { until } from '../helpers.mjs';
+import { namedRanges } from '../observerRig.mjs';
 import { which } from '../realShells.mjs';
 import { SKIP, attach, newShell, pluginApi } from './realCc.mjs';
 
@@ -40,6 +41,14 @@ async function observer() {
   const rowNow = async () => (await scratch.api('GET', '/api/instances')).find((r) => r.id === row.id);
   const messages = async () => (await scratch.api('GET', `/api/instances/${row.id}/events?limit=500`)).events
     .filter((e) => typeof e.text === 'string' && e.text.includes(HEADER)).map((e) => e.text);
+  // The new output a message names for `shell`, read as its receiver would; `peek` leaves it held.
+  const named = async (shell, message) => {
+    let text = '';
+    for (const [since, end] of namedRanges(shell, message)) {
+      text += (await useTool(scratch, row.sessionId, 'read_shell', { shell, since, until: end, mode: 'peek' })).text;
+    }
+    return text;
+  };
   return {
     sessionId: row.sessionId,
     messages,
@@ -47,6 +56,14 @@ async function observer() {
     use: (tool, args) => useTool(scratch, row.sessionId, tool, args),
     // Resolves the first message holding all of `parts`.
     message: (parts, ms = 30_000) => until(async () => (await messages()).find((m) => parts.every((p) => m.includes(p))), ms, `a message with ${parts.join(', ')}`),
+    // Resolves the first message holding all of `parts` whose named output of `shell` matches `pattern`.
+    reading: (shell, pattern, parts = []) => until(async () => {
+      for (const message of await messages()) {
+        if (![shell, ...parts].every((p) => message.includes(p))) continue;
+        const text = await named(shell, message);
+        if (pattern.test(text)) return { message, text };
+      }
+    }, 30_000, `a message about ${shell} naming ${pattern}`),
     async hold(what) {
       await scratch.api('POST', '/mcp/tools/send_prompt', { sessionId: row.sessionId, text: what });
       await until(async () => (await rowNow()).status === 'turn', 15_000, 'the turn');
@@ -97,7 +114,8 @@ test('each command the user types is reported with its exit code', opts, async (
   const shell = await userShell();
   await observe(agent, shell);
   await type(shell, 'echo one-$((1+1))\r');
-  await agent.message([shell, 'Exit code 0', 'one-2']);
+  const { message } = await agent.reading(shell, /^one-2$/m, ['Exit code 0']);
+  assert.ok(!message.includes('one-2'), message);
   await type(shell, 'false\r');
   await agent.message([shell, 'Exit code 1']);
   // cc's rows carry what decides whether a session takes a message during a turn.
@@ -111,9 +129,9 @@ test('a REPL\'s answer arrives after the silence', { ...opts, skip: SKIP || (whi
   const shell = await userShell();
   await observe(agent, shell, { wake: 'output', quietMs: 1000 });
   await type(shell, 'python3 -q\r');
-  await agent.message([shell, '>>>']);
+  await agent.reading(shell, />>>/);
   await type(shell, 'print(6*7)\r');
-  await agent.message([shell, 'new output', '\n42\n']);
+  await agent.reading(shell, /^42$/m, ['new output']);
 });
 
 // Invariant: every way observing ends reaches the page, and the session is told why, except after its own stop or end.
@@ -159,8 +177,8 @@ test('peeking does not wake, and reading again gives the same text while it is k
   await new Promise((r) => setTimeout(r, 1500));
   assert.deepEqual(await agent.messages(), []);
   await type(shell, 'echo next-$((1+1))\r');
-  const news = await agent.message([shell, 'next-2']);
-  assert.ok(!news.includes('peek-2'), news);
+  const news = await agent.reading(shell, /^next-2$/m);
+  assert.ok(!news.text.includes('peek-2'), news.text);
   const again = () => agent.use('read_shell', { shell, since: start, until: peeked.position });
   assert.equal((await again()).text, peeked.text);
   assert.equal((await again()).text, peeked.text);
@@ -336,6 +354,6 @@ test('a wait abandoned by an interrupt counts nothing, and its command is told a
   const result = await wait;
   assert.equal(result.reason, 'text', JSON.stringify(result));
   assert.equal((await agent.row()).status, 'turn');
-  await agent.message([shell, 'Exit code 0', 'abandoned-2\n']);
+  await agent.reading(shell, /^abandoned-2$/m, ['Exit code 0']);
 });
 

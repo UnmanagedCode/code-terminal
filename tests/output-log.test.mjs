@@ -158,13 +158,15 @@ test('full chunks read back unchanged, Latin and not', () => {
 test('full-screen ranges follow the alternate screen', () => {
   const log = new OutputLog();
   for (const piece of ['ab\x1b[?10', '49hcd\x1b[?1049lef', '\x1b[?47hgh\x1bcij', '\x1b[?1047h', 'kl']) log.append(Buffer.from(piece));
-  assert.deepEqual(log.split(0, log.end).map((p) => [log.read(p.from, p.to).text, p.fullScreen]),
-    [['ab', false], ['cd', true], ['ef', false], ['gh', true], ['ij', false], ['kl', true]]);
+  const drawn = () => [...log.read(0).text].map((_, i) => (log.fullScreenIn(i, i + 1) ? '^' : '.')).join('');
+  assert.equal(drawn(), '..^^..^^..^^');
+  assert.deepEqual([log.fullScreenIn(0, 2), log.fullScreenIn(1, 3), log.fullScreenIn(4, 6), log.fullScreenIn(3, 5)], [false, true, false, true]);
+  assert.equal(log.screenShows, true);
   assert.equal(log.screenFrom(log.end), 10);
   assert.equal(log.screenFrom(3), 2);
   assert.equal(log.screenFrom(6), 6, 'no full-screen program showed there');
   log.retain({ limit: 3 });
-  assert.deepEqual(log.split(log.start, log.end).map((p) => p.fullScreen), [false, true]);
+  assert.deepEqual([log.fullScreenIn(log.start, 10), log.fullScreenIn(10, log.end)], [false, true]);
 });
 
 // Invariant: a prompt ends a full-screen range that no program left, until the screen is entered or left again.
@@ -176,7 +178,7 @@ test('a prompt leaves an abandoned alternate screen', () => {
   print('a\x1b[?1049hbc');
   log.promptShown();
   print('de');
-  assert.deepEqual(log.split(0, log.end).map((p) => [log.read(p.from, p.to).text, p.fullScreen]), [['a', false], ['bc', true], ['de', false]]);
+  assert.deepEqual([log.screenShows, log.fullScreenIn(0, 1), log.fullScreenIn(1, 3), log.fullScreenIn(3, 5)], [false, false, true, false]);
   assert.equal(log.abandonedScreen, true);
   print('\x1b[?1049l');
   assert.equal(log.abandonedScreen, false);
