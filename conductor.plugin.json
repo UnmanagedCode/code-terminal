@@ -118,7 +118,7 @@
       },
       {
         "name": "observe_shell",
-        "description": "Be woken by what happens in a shell from now on, without holding a turn open. Returns at once: end your turn, and a message comes when there is news; news during a turn comes as one message after it. Use wait_shell when you need the outcome within this turn. Output is held until you have consumed it (read_shell, `mode`). When too much is held, the terminal pauses, and with it the program at its next write, until you have consumed all of it. Calling again changes your choice.",
+        "description": "Be woken by what happens in a shell from now on, without holding a turn open. Returns at once: end your turn, and a message comes when there is news; news during a turn comes as one message after it. Use wait_shell when you need the outcome within this turn. Output is held until you have consumed it (read_shell, `mode`). When too much is held, the terminal pauses, and with it a program that keeps printing, until you have consumed all of it. Calling again changes your choice.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -145,7 +145,7 @@
       },
       {
         "name": "read_shell",
-        "description": "What a shell shows now, or with `since` what it printed after a position. In a shell you observe, this consumes what it returns in full; a shortened view consumes only what it shows. Output is guaranteed for one read: once consumed it can be discarded, and reading it again then returns `missed`, with `from` where the kept output starts.",
+        "description": "What a shell shows now, or with `since` what it printed after a position. In a shell you observe, this consumes what it returns in full; a shortened view consumes only what it shows. A screen consumes nothing unless a full-screen program shows it, and then only what was printed since it went full-screen. Output is guaranteed for one read: once consumed it can be discarded, and reading it again then returns `missed`, with `from` where the kept output starts.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -160,7 +160,7 @@
         "outputSchema": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["shell", "link", "state", "title", "view", "text", "from", "cursor", "rows", "scrollback", "fullScreen", "position", "missed", "end", "observing", "skipped"],
+          "required": ["shell", "link", "state", "title", "view", "text", "from", "cursor", "rows", "scrollback", "fullScreen", "position", "missed", "end", "observing", "skipped", "held"],
           "properties": {
             "shell": { "type": "string" },
             "link": { "type": "string", "description": "Opens this shell for the user." },
@@ -193,7 +193,14 @@
             "missed": { "type": "boolean", "description": "Output after since was already discarded." },
             "end": { "type": "integer", "description": "Where the shell's output ends now; past position when until cut it." },
             "observing": { "type": "boolean", "description": "Whether you observe this shell." },
-            "skipped": { "type": ["integer", "null"], "description": "Characters skipped unread; null unless mode is skip." }
+            "skipped": { "type": ["integer", "null"], "description": "Characters skipped unread; null unless mode is skip." },
+            "held": {
+              "type": ["object", "null"],
+              "additionalProperties": false,
+              "required": ["from", "to"],
+              "properties": { "from": { "type": "integer" }, "to": { "type": "integer" } },
+              "description": "The positions still waiting to be consumed, while the terminal is paused for you."
+            }
           }
         }
       },

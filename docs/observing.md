@@ -58,7 +58,7 @@ Sent with cc's `send_prompt`, marked as the plugin's (`lib/observerPost.js`, tex
 While a shell is observed, its output log keeps the last `OBSERVED_MAX_CHARS` characters, and everything from the slowest observer's first unconsumed position, however much that is. Consuming alone discards nothing. When the last observation of a running shell ends, the log is cut back to `LOG_MAX_CHARS` at once; an ended shell keeps its output until its pane is closed.
 
 - An observer whose unconsumed output reaches `OBSERVED_MAX_CHARS` pauses the terminal, until it has consumed all of it or stops observing. Each observer's own buffer decides.
-- **What a pause does:** the backend stops reading cc's terminal. The program stops once the buffers on the way are full.
+- **What a pause does:** the backend stops reading cc's terminal. A program that keeps printing stops once the buffers on the way are full.
 - **Keys during a pause** may wait until it resumes: input waits while the program is blocked on output. A program that printed its last output into those buffers and went quiet gets them at once.
 - **The observer's** own `type_shell` and `wait_shell` end with `reason: paused`. Another caller's `quiet` wait can end during the pause, since a paused terminal is silent.
 - The page shows it, with a button that [stops the observing](features.md#who-observes-a-shell).
@@ -81,7 +81,7 @@ While a shell is observed, its output log keeps the last `OBSERVED_MAX_CHARS` ch
 
 ## Accepted consequences
 
-- A paused terminal stops the program: a dev server stops answering, an SSH session may time out. A stuck or usage-limited observer causes this until it is stopped.
+- A paused terminal stops a program that keeps printing: a dev server stops answering, an SSH session may time out. A stuck or usage-limited observer causes this until it is stopped.
 - With `wake: commands`, a program that keeps running fills the buffer without waking the observer until the notice.
 - What a full-screen program printed is fragments: of its screens only the current one is shown. The fragments stay unconsumed, and count against the buffer until they are read or skipped.
 - When the observer is a worker session, every wake is a turn, and its end also wakes its conductor.

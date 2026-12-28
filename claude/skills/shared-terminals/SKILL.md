@@ -14,7 +14,7 @@ Whenever you send the user to a shell (you opened it, they must type, you want i
 1. Run the command that needs them yourself, so they only answer its prompt. Type nothing after it in the same call: it would land in the prompt meant for them.
 2. Say what it asks and what to type. One-time codes and tokens are typed there too, never sent in chat.
 3. `wait_shell`, and type nothing meanwhile: inside a program your text lands in what they are typing. For a command that ends (`sudo`, a login tool): `command: true`; the result is still yours after they type into it. For `ssh`: see Waiting. Not `quietMs`: a shell is quiet while they think.
-4. Still not done after a wait or two: `observe_shell` and end your turn. You are woken when the command finishes, or with `wake: "output"` when an `ssh` login prints more.
+4. Still not done after a wait or two: `observe_shell`, then the same `wait_shell` once more with `timeoutMs: 1000`, since a command that finished before you observed is not reported. If that times out, end your turn: you are woken when the command finishes, or with `wake: "output"` when an `ssh` login prints more.
 5. Afterwards `read_shell` before typing: they may have changed directory or left a program running.
 
 A private shell is shared by the switch in its pane header: ask for **Agents can read** to look, **Agents can type** to act. If you cannot tell which private shell they mean, link each and ask.
@@ -47,7 +47,7 @@ return r.text.split('\n').filter((line) => line.includes('ERROR'));
 ## Observing
 Stop observing (`stop: true`) once you no longer need the shell.
 
-To search more output than a message shows, read it in pieces with `run_code`:
+A full read buffer, or more output than a message shows, is read in pieces with `run_code`, as in this search:
 ```js
 const shell = '3f9a1c07';
 let since = 10420;

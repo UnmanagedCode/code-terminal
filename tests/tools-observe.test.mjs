@@ -190,3 +190,20 @@ test('a hang-up consumes nothing', async () => {
     server.close();
   }
 });
+
+// Invariant: a read says what still holds the terminal for its caller after it, and nothing once nothing does.
+test('read_shell says what is still held after it', withTools({ observedMaxChars: 100 }, async (h) => {
+  const s = await h.openAs('main');
+  const shell = s.shell;
+  await h.use('main', 'observe_shell', { shell, wake: 'output' });
+  s.term.ws.send(Buffer.from(lines(20)), { binary: true });
+  await until(async () => (await paused(h, shell))[0] === true);
+  // A screen consumes nothing, so everything is still held.
+  const screen = await h.use('main', 'read_shell', { shell });
+  assert.deepEqual(screen.held, { from: 0, to: 200 });
+  assert.equal((await textOf(h, 'main', 'read_shell', { shell })).text.split('\n')[1], 'Positions 0 to 200 are still waiting to be consumed.');
+  assert.deepEqual((await h.use('main', 'read_shell', { shell, since: 0, until: 50 })).held, { from: 50, to: 200 });
+  assert.equal((await h.use('boss', 'read_shell', { shell })).held, null, 'not the one it is held for');
+  assert.equal((await h.use('main', 'read_shell', { shell, since: 50 })).held, null);
+  assert.doesNotMatch((await textOf(h, 'main', 'read_shell', { shell })).text, /waiting to be consumed/);
+}));

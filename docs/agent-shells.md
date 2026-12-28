@@ -119,6 +119,7 @@ After the last step the call ends with the first of these:
 - **`read_shell`** gives the output with `since`, else the screen.
 - **`until`** ends the output at that position instead of the newest; it needs `since`, except with `mode: skip`. `end` in the result is where the output ends.
 - **`mode`** matters in an [observed shell](observing.md#consumed-and-told): `consume` (the default), `peek`, or `skip`, which returns no text, moves past everything up to `until` or now, and gives `skipped`.
+- **`held`** of `read_shell` is `{from, to}` while the terminal is still [paused for the caller](observing.md#the-pause) after this read, else `null`.
 
 **Text view** (`lib/toolViews.js`):
 
