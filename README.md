@@ -61,7 +61,7 @@ Internals: [docs/architecture.md](docs/architecture.md).
 | `d=$(mktemp -d) && sh harness/fetch-zsh.sh "$d"`, then `TEST_ZSH_ROOT="$d" REQUIRE_ZSH=1 npm run test:server` | also tests a real zsh on a Debian host that has none; installs nothing |
 | `TEST_PYTHON=<python> node --test tests/cct.test.mjs tests/cct-attach.test.mjs` | tests the command-line client on another Python (3.9 is the oldest it supports) |
 | `RUN_REAL_CC=1 npm run test:server` | also runs `tests/integration/` against scratch ccs (needs `CC_PROJECTS_ROOT`) |
-| `node harness/playwright/run.mjs [split\|reload\|history\|untrusted-output\|tabs\|menu\|mobile\|replies\|agents\|agents-mobile\|takeover\|observers\|observers-mobile]` | visual scenarios against a scratch cc; screenshots in `harness/playwright/out/` |
+| `node harness/playwright/run.mjs [split\|reload\|history\|untrusted-output\|tabs\|menu\|mobile\|replies\|agents\|agents-mobile\|takeover\|observers\|observers-mobile\|cct-dialog\|cct-dialog-mobile]` | visual scenarios against a scratch cc; screenshots in `harness/playwright/out/` |
 | `node harness/playwright/screenshot.mjs [out.png]` | screenshot of the standalone page |
 | `npx vite build --config harness/mobile-input/vite.config.ts` | builds the phone test page into `harness/mobile-input/dist/` |
 

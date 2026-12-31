@@ -45,13 +45,10 @@ export function runCct(args, { env = {}, client = CLIENT, constants, dial } = {}
   });
 }
 
-// What the user's shell runs: the client between two looks at the terminal's settings.
-const SCRIPT = 'tty; stty -g; sh -c \'echo "pid $$"; exec "$@"\' sh "$@"; echo "status $?"; stty -g';
-
-// Runs the client in a terminal of its own; `after` is a command the user's shell runs next.
-export function openCct(args, { env = {}, constants, after = '', cols = 80, rows = 24 } = {}) {
+// Runs `command` on a pty of its own, with `env` as its whole environment, and collects what the terminal gets.
+export function openPty(command, { env = {}, cwd, cols = 80, rows = 24 } = {}) {
   const term = newTerminal(cols, rows);
-  const proc = spawn('python3', ['-I', BRIDGE, String(cols), String(rows), 'sh', '-c', `${SCRIPT}\n${after}`, 'sh', ...startOf(CLIENT, constants), ...args], { env: envOf(env), stdio: ['pipe', 'pipe', 'inherit'] });
+  const proc = spawn('python3', ['-I', BRIDGE, String(cols), String(rows), ...command], { cwd, env: envOf(env), stdio: ['pipe', 'pipe', 'inherit'] });
   const chunks = [];
   let size = 0;
   let joined = '';
@@ -68,21 +65,33 @@ export function openCct(args, { env = {}, constants, after = '', cols = 80, rows
     type: (data) => proc.stdin.write(data),
     shows: (text, ms = 10_000) => until(() => t.raw.includes(Buffer.from(text).toString('latin1')), ms, `${JSON.stringify(text)} in ${JSON.stringify(t.raw.slice(-1500))}`),
     drawn: () => new Promise((r) => { term.write('', r); }),
-    get tty() { return /^(\S+)\r\n/.exec(t.raw)[1]; },
-    get pid() { return Number(/pid (\d+)/.exec(t.raw)?.[1]); },
-    // Resolves once the client ended: its exit code, and whether the terminal's settings are as before.
-    async ended(ms = 10_000) {
-      const m = await until(() => /status (\d+)\r\n(\S+)\r\n/.exec(t.raw), ms, `the end of cct in ${JSON.stringify(t.raw.slice(-1500))}`);
-      await t.drawn();
-      return { code: Number(m[1]), sameSettings: m[2] === /^\S+\r\n(\S+)\r\n/.exec(t.raw)[1] };
-    },
     text: () => Array.from({ length: term.buffer.active.length }, (_, y) => term.buffer.active.getLine(y).translateToString(true)).join('\n'),
     close: () => { proc.stdin.end(); },
   };
-  proc.stdin.on('error', () => {}); // The client ended first.
+  proc.stdin.on('error', () => {}); // The program ended first.
   proc.stdout.on('data', (d) => { chunks.push(d); size += d.length; term.write(d); });
   term.onData((d) => { t.replies += d; proc.stdin.write(d); });
   return t;
+}
+
+// What the user's shell runs: the client between two looks at the terminal's settings.
+const SCRIPT = 'tty; stty -g; sh -c \'echo "pid $$"; exec "$@"\' sh "$@"; echo "status $?"; stty -g';
+
+// Runs the client in a terminal of its own; `after` is a command the user's shell runs next.
+export function openCct(args, { env, constants, after = '', cols, rows } = {}) {
+  const t = openPty(['sh', '-c', `${SCRIPT}\n${after}`, 'sh', ...startOf(CLIENT, constants), ...args], { env, cols, rows });
+  return Object.defineProperties(t, {
+    tty: { get: () => /^(\S+)\r\n/.exec(t.raw)[1] },
+    pid: { get: () => Number(/pid (\d+)/.exec(t.raw)?.[1]) },
+    // Resolves once the client ended: its exit code, and whether the terminal's settings are as before.
+    ended: {
+      value: async (ms = 10_000) => {
+        const m = await until(() => /status (\d+)\r\n(\S+)\r\n/.exec(t.raw), ms, `the end of cct in ${JSON.stringify(t.raw.slice(-1500))}`);
+        await t.drawn();
+        return { code: Number(m[1]), sameSettings: m[2] === /^\S+\r\n(\S+)\r\n/.exec(t.raw)[1] };
+      },
+    },
+  });
 }
 
 // The plugin behind a fake cc that proxies to it, and clients attached to its shells.

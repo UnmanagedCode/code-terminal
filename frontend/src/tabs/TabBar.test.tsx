@@ -8,7 +8,7 @@ const a = { project: 'alpha', worktree: null };
 const aw = { project: 'alpha', worktree: 'feat' };
 
 function setup(tabs = [a, aw], goneReason: (c: typeof a) => string | null = () => null, agentShells: (c: typeof a) => { running: number; ended: number } = () => ({ running: 0, ended: 0 })) {
-  const p = { agentShells, onShowAgentShells: vi.fn(), onActivate: vi.fn(), onClose: vi.fn(), onCloseOthers: vi.fn(), onOpenPicker: vi.fn(), onError: vi.fn() };
+  const p = { agentShells, onShowAgentShells: vi.fn(), onActivate: vi.fn(), onClose: vi.fn(), onCloseOthers: vi.fn(), onOpenPicker: vi.fn(), onOpenCct: vi.fn(), onError: vi.fn() };
   render(<TabBar tabs={tabs} active={0} goneReason={goneReason} {...p} />);
   return p;
 }
@@ -22,6 +22,15 @@ test('tabs are labelled project or project/worktree; clicking one activates it; 
   expect(p.onActivate).toHaveBeenCalledWith(1);
   fireEvent.click(screen.getByRole('button', { name: 'Open checkout' }));
   expect(p.onOpenPicker).toHaveBeenCalled();
+});
+
+// Invariant: the way to cct is there with and without tabs, apart from the tabs.
+test.each([[0], [2]])('with %i tabs the cct button is outside the tab list and opens the dialog', (n) => {
+  const p = setup([a, aw].slice(0, n));
+  const button = screen.getByRole('button', { name: 'Use these shells from your own terminal' });
+  expect(screen.getByRole('tablist').contains(button)).toBe(false);
+  fireEvent.click(button);
+  expect(p.onOpenCct).toHaveBeenCalledTimes(1);
 });
 
 test('the close button of a tab requests its close', () => {

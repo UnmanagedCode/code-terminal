@@ -4,6 +4,12 @@ import { pathToFileURL } from 'node:url';
 
 const root = process.env.CC_PROJECTS_ROOT;
 if (!root) throw new Error('CC_PROJECTS_ROOT is not set: export the absolute projects root');
-const file = path.join(root, '.plugins', 'code-playwright', 'browser.mjs');
-if (!existsSync(file)) throw new Error(`code-playwright not found at ${file}`);
-export const BROWSER = pathToFileURL(file).href;
+
+// The URL of a file of a sibling plugin, to import it from.
+export function pluginFile(plugin, ...file) {
+  const found = path.join(root, '.plugins', plugin, ...file);
+  if (!existsSync(found)) throw new Error(`${plugin} not found at ${found}`);
+  return pathToFileURL(found).href;
+}
+
+export const BROWSER = pluginFile('code-playwright', 'browser.mjs');

@@ -1,8 +1,8 @@
-// One tab per open checkout, with its actions menu, and a + that opens the picker.
+// One tab per open checkout, with its actions menu, a + that opens the picker, and at the far end the way to cct.
 import { useCallback, useRef, useState } from 'react';
 import { AgentMark } from '../agents/AgentMark';
 import { checkoutKey, checkoutLabel, type Checkout } from '../checkout';
-import { CloseIcon, EllipsisVerticalIcon, PlusIcon } from '../icons';
+import { CloseIcon, EllipsisVerticalIcon, PlusIcon, TerminalIcon } from '../icons';
 import { TabMenu, type MenuItem } from './TabMenu';
 
 type AgentShellCount = { running: number; ended: number };
@@ -26,10 +26,11 @@ type Props = {
   onClose(index: number): void;
   onCloseOthers(index: number): void;
   onOpenPicker(): void;
+  onOpenCct(): void;
   onError(e: unknown): void;
 };
 
-export function TabBar({ tabs, active, goneReason, agentShells, onShowAgentShells, onActivate, onClose, onCloseOthers, onOpenPicker, onError }: Props) {
+export function TabBar({ tabs, active, goneReason, agentShells, onShowAgentShells, onActivate, onClose, onCloseOthers, onOpenPicker, onOpenCct, onError }: Props) {
   const [menuFor, setMenuFor] = useState<number | null>(null);
   const moreButtons = useRef(new Map<string, HTMLButtonElement>());
   const closeMenu = useCallback((refocus: boolean) => {
@@ -69,6 +70,9 @@ export function TabBar({ tabs, active, goneReason, agentShells, onShowAgentShell
         })}
       </div>
       <button type="button" className="icon-button" aria-label="Open checkout" title="Open checkout" onClick={onOpenPicker}><PlusIcon /></button>
+      <div className="tabbar-aside">
+        <button type="button" className="icon-button" aria-label="Use these shells from your own terminal" title="Use these shells from your own terminal" onClick={onOpenCct}><TerminalIcon /></button>
+      </div>
     </div>
   );
 }
