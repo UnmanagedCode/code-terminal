@@ -132,12 +132,15 @@ export async function run({ page, context, scratch, shot, issues }) {
     dialog = await openDialog(page);
     await commandRow(dialog, /^\.\/cct ls/).waitFor();
     await both(page, shot, 'cct-4-usable-1280');
+    const wide = commandRow(dialog, /^curl /);
+    const [wideCode, wideCopy] = [await wide.locator('code').boundingBox(), await wide.getByRole('button').boundingBox()];
+    assert.ok(wideCopy.x >= wideCode.x + wideCode.width, `with room, Copy stands beside the command: ${JSON.stringify([wideCode, wideCopy])}`);
     await page.setViewportSize({ width: 1280, height: 1500 });
     await dialog.getByText('From another machine').click();
     await dialog.getByRole('textbox').fill('me@my-computer');
     await both(page, shot, 'cct-5-usable-whole-with-tunnel');
     await page.setViewportSize({ width: 1280, height: 800 });
-    for (const width of [360, 240]) {
+    for (const width of [360, 320, 240]) {
       await page.setViewportSize({ width, height: 800 });
       const sideways = await dialog.evaluate((el) => el.scrollWidth - el.clientWidth);
       assert.equal(sideways, 0, `no sideways scroll at ${width}px`);

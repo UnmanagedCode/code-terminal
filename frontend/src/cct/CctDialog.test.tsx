@@ -200,3 +200,28 @@ test('the Python version and the detach key are those of client/cct.py', async (
   const key = /'--detach-key',.*default='ctrl-(.)'/.exec(cct)![1];
   expect(text()).toContain(`Ctrl+${key.toUpperCase()}`);
 });
+
+// Invariant: after Check again the focus stays in the dialog, on nothing that takes text, while the check runs and after any answer.
+test.each<[string, () => Response]>([
+  ['usable', () => new Response(JSON.stringify({ sessions: [] }))],
+  ['behind a login', () => new Response('', { status: 401 })],
+  ['unsure again', () => new Response('', { status: 500 })],
+])('Check again keeps the focus in the dialog when the answer is %s', async (_name, second) => {
+  let answer: (r: Response) => void = () => {};
+  let asked = 0;
+  host({ sessions: () => (++asked === 1 ? new Response('', { status: 500 }) : new Promise<Response>((r) => { answer = r; })) });
+  await open();
+  const inDialog = () => {
+    const at = document.activeElement!;
+    expect(document.querySelector('dialog')!.contains(at) && at.isConnected).toBe(true);
+    expect(['INPUT', 'TEXTAREA']).not.toContain(at.tagName);
+  };
+  const again = screen.getByRole('button', { name: 'Check again' });
+  again.focus();
+  await act(async () => { fireEvent.click(again); });
+  expect(checking()).not.toBeNull();
+  inDialog();
+  await act(async () => { answer(second()); await new Promise((r) => setTimeout(r, 0)); });
+  expect(checking()).toBeNull();
+  inDialog();
+});

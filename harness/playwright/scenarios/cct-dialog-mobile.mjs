@@ -43,12 +43,32 @@ export async function run({ page, scratch, shot }) {
   const copies = dialog.getByRole('button', { name: /^Copy / });
   const count = await copies.count();
   assert.equal(count, 7, 'every command has its button');
-  for (let i = 0; i < count; i++) {
-    await copies.nth(i).tap();
-    await copies.nth(i).filter({ hasText: 'Copied' }).waitFor();
+  // Where everything in the dialog stands.
+  const places = () => dialog.evaluate((el) => [el, ...el.querySelectorAll('*:not(.sr-only)')].map((node) => {
+    const { x, y, width, height } = node.getBoundingClientRect();
+    return { node: `${node.tagName} ${node.textContent.slice(0, 30)}`.replace('Copied', 'Copy'), x, y, width, height };
+  }));
+  for (const width of [360, 320, 240]) {
+    await page.setViewportSize({ width, height: 740 });
+    for (let i = 0; i < count; i++) {
+      const row = dialog.locator('.command-row').nth(i);
+      const [code, copy] = [await row.locator('code').boundingBox(), await copies.nth(i).boundingBox()];
+      assert.ok(copy.y >= code.y + code.height, `Copy is below the command at ${width}px: ${JSON.stringify([code, copy])}`);
+      await copies.nth(i).filter({ hasText: /^Copy$/ }).waitFor();
+      await copies.nth(i).scrollIntoViewIfNeeded();
+      const before = await places();
+      await copies.nth(i).tap();
+      await copies.nth(i).filter({ hasText: 'Copied' }).waitFor();
+      assert.deepEqual(await places(), before, `pressing Copy moves nothing at ${width}px`);
+    }
+    assert.equal(await dialog.evaluate((el) => el.scrollWidth - el.clientWidth), 0, `no sideways scroll with the tunnel shown at ${width}px`);
+    for (const theme of ['light', 'dark']) {
+      await setTheme(page, theme);
+      await shot(`cct-m3-bottom-${width}-${theme}.png`);
+    }
+    await setTheme(page, 'light');
   }
-  assert.equal(await dialog.evaluate((el) => el.scrollWidth - el.clientWidth), 0, 'no sideways scroll with the tunnel shown');
-  await shot('cct-m3-bottom.png');
+  await page.setViewportSize({ width: 360, height: 740 });
 
   await dialog.getByRole('button', { name: 'Close', exact: true }).tap();
   await dialog.waitFor({ state: 'hidden' });

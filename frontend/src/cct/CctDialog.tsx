@@ -1,6 +1,6 @@
 // How to see these shells from an ordinary terminal with `cct` (docs/features.md).
 // The commands are shown only for an address the check found cct can use.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ProjectInfo } from '../api';
 import { checkoutLabel, type Checkout } from '../checkout';
 import { CommandLine } from '../dialog/CommandLine';
@@ -112,6 +112,12 @@ function Content(context: Context) {
   const { endpoint, file } = address;
   const [attempt, setAttempt] = useState(0);
   const [verdict, setVerdict] = useState<Verdict | null>(null);
+  const intro = useRef<HTMLParagraphElement>(null);
+  // The pressed button goes away with its verdict, and would take the focus out of the dialog.
+  const retry = () => {
+    intro.current!.focus({ preventScroll: true });
+    setAttempt((n) => n + 1);
+  };
   useEffect(() => {
     const closed = new AbortController();
     setVerdict(null);
@@ -122,10 +128,10 @@ function Content(context: Context) {
   return (
     <div className="cct">
       {/* Takes the focus: the dialog starts at its top, and no phone keyboard opens. */}
-      <p tabIndex={-1} data-autofocus><code>cct</code> is a small program that shows a shell from this page in a terminal window on your computer. Use it if you prefer your own terminal. This page works without it.</p>
+      <p ref={intro} tabIndex={-1} data-autofocus><code>cct</code> is a small program that shows a shell from this page in a terminal window on your computer. Use it if you prefer your own terminal. This page works without it.</p>
       {verdict === null && <p role="status">Checking whether cct can use this address…</p>}
       {verdict?.kind === 'usable' && <Commands address={address} verdict={verdict} {...context} />}
-      {verdict && verdict.kind !== 'usable' && <Refused endpoint={endpoint} verdict={verdict} onRetry={() => setAttempt((n) => n + 1)} />}
+      {verdict && verdict.kind !== 'usable' && <Refused endpoint={endpoint} verdict={verdict} onRetry={retry} />}
     </div>
   );
 }
