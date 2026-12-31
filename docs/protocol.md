@@ -91,6 +91,16 @@ All under the plugin root (`/plugins/code-terminal/` inside cc). Bodies are JSON
 
 `GET /cct.py` answers with `client/cct.py`, whole, as `text/x-python`. No guard, like the other static files.
 
+The page's [`cct` dialog](features.md#the-cct-dialog) sends `GET api/sessions` and `GET cct.py` with `credentials: 'omit'`, `redirect: 'manual'` and `cache: 'no-store'`, as a program without the browser's login would (`frontend/src/cct/check.ts`):
+
+| Answer | Means |
+|---|---|
+| either is 401, 403 or a redirect | a login stands in the way |
+| `api/sessions` is JSON with a `sessions` array, and `cct.py` is ok | `cct` can use the address; the served file's `DEFAULT_ENDPOINT` line decides whether commands name it |
+| anything else | unknown |
+
+Neither is sent from a page that is not on `http:`, or whose base address has `/plugins/` in it: `cct` refuses both.
+
 ### Layouts
 
 `tree` is `null` or a node; the shape rules are `validateLayout` (`shared/layout.js`), shared by backend and frontend.

@@ -158,7 +158,7 @@ $HOME/.local/state/code-terminal/       same shell/ and history/ on any other Sy
 | `tabs/tabs.ts`, `useTabs.ts` | the tab reducer and its persistence; restore from storage, then the URL; route sync and popstate |
 | `link/useShellLink.ts` | looks up the shell a link names and shows it; the param is captured at first render, like the menu's; the latest link wins; `cancel()` from the user's tab actions |
 | `popup/Popup.tsx` | the `role="menu"` popup: portal, placement under its opener (followed on resize and scroll), arrow keys, Esc, press outside |
-| `tabs/TabBar.tsx`, `TabMenu.tsx` | the tab strip with the count of hidden agent shells, and a tab's menu items |
+| `tabs/TabBar.tsx`, `TabMenu.tsx` | the tab strip with the count of hidden agent shells, the button for the `cct` dialog, and a tab's menu items |
 | `agents/useAgentShells.ts`, `AgentNotice.tsx` | which agent shells no pane shows: the one to announce, dismissals, those of a checkout (only once its layout is known); the notice row |
 | `agents/AgentMark.tsx` | the violet chip (`--agent` in `index.css`) |
 | `GivenName.tsx` | a shell's name or title inside one of the page's sentences, set apart as one unit |
@@ -167,6 +167,11 @@ $HOME/.local/state/code-terminal/       same shell/ and history/ on any other Sy
 | `picker/CheckoutPicker.tsx` | grouping, filter, availability, live counts |
 | `dialog/Modal.tsx`, `ConfirmDialog.tsx` | native `<dialog>` wrapper; the destructive confirm |
 | `dialog/killWarning.tsx` | what closing tabs kills, naming agents' shells |
+| `dialog/CommandLine.tsx` | a command with its **Copy** button; selects it in place where the clipboard API is missing |
+| `cct/CctDialog.tsx` | the `cct` dialog; its content mounts, checks and unmounts with the dialog |
+| `cct/address.ts` | pure: cc's base address from the page's URL, `cct`'s refusals, shell quoting |
+| `cct/check.ts` | whether `cct` can use the address ([requests](protocol.md#command-line-client)) |
+| `cct/choose.ts` | pure: the shell and checkout the commands name |
 | `layout/useLayouts.ts` | layouts keyed by checkout: debounced save, flushed on `pagehide` and unmount; `hold`/`release`/`drop` around a close; a change for a checkout without a tab is ignored |
 | `sessions/useSessions.ts` | the session poll (a listing older than the newest accepted one is ignored), the set of sessions this page killed, `setAccess` |
 | `api.ts` | REST calls; relative URLs; JSON content type on every mutation; layout saves and kills use `keepalive` so they outlive an unload |
@@ -211,7 +216,7 @@ $HOME/.local/state/code-terminal/       same shell/ and history/ on any other Sy
 | frontend | `frontend/src/**/*.test.ts(x)` | `npm run test:web` | vitest + happy-dom; xterm is mocked in `TerminalPane.test.tsx`; `palette.test.ts` pins cc's tokens |
 | config, boot, migration | `tests/config.test.mjs`, `tests/migrate-legacy-data-dir.test.mjs`, `tests/migrate-layout-shell-ids.test.mjs`, `tests/boot.test.mjs` | in the backend suite | `loadConfig` rules, the boot-time store move and layout rewrite, and `node server.js` exit/listen behaviour in fixture dirs |
 | real cc | `tests/integration/*.test.mjs` | `RUN_REAL_CC=1 npm run test:server` | skipped otherwise; each file boots its own scratch cc |
-| visual | `harness/playwright/scenarios/*.mjs` (`split`, `reload`, `history`, `untrusted-output`, `tabs`, `menu`, `mobile`, `replies`, `agents`, `agents-mobile`, `takeover`, `observers`, `observers-mobile`) | `node harness/playwright/run.mjs [scenario…]` | needs `CC_PROJECTS_ROOT`; a scenario may export `contextOptions`, merged into `newContext` (`mobile`, `agents-mobile` and `observers-mobile` use a 360×740 touch viewport); fails on any CSP violation, page error or dialog; screenshots in `harness/playwright/out/` |
+| visual | `harness/playwright/scenarios/*.mjs` (`split`, `reload`, `history`, `untrusted-output`, `tabs`, `menu`, `mobile`, `replies`, `agents`, `agents-mobile`, `takeover`, `observers`, `observers-mobile`, `cct-dialog`, `cct-dialog-mobile`) | `node harness/playwright/run.mjs [scenario…]` | needs `CC_PROJECTS_ROOT`; a scenario may export `contextOptions`, merged into `newContext` (`mobile`, `agents-mobile`, `observers-mobile` and `cct-dialog-mobile` use a 360×740 touch viewport); `cct-dialog` also needs code-hub under `CC_PROJECTS_ROOT/.plugins`, for its real login proxy; fails on any CSP violation, page error or dialog; screenshots in `harness/playwright/out/` |
 
 - **Pty bridge** (`tests/fixtures/ptyBridge.py`): never blocks on input, since a program that echoes stops reading while its output waits.
 - **Real shells** (`tests/realShells.mjs`): bash from PATH; zsh from PATH or from `TEST_ZSH_ROOT`, a directory `sh harness/fetch-zsh.sh <empty dir>` filled (Debian's packages, unpacked, nothing installed). Without a zsh its tests skip; `REQUIRE_ZSH=1` makes that a failure. `TEST_OLD_BASH=<path>` also tests a bash from before 4.4.

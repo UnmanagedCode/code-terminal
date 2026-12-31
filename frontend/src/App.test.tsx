@@ -8,8 +8,8 @@ let shellOf: (pane: Pane) => PaneShell | null = () => ({ openedBy: 'user', name:
 
 // The pane's own behaviour is TerminalPane.test.tsx's; here it only needs a Close and a name.
 vi.mock('./terminal/TerminalPane', () => ({
-  TerminalPane: ({ pane, checkout, focused, onClose }: { pane: Pane; focused: boolean; checkout: { project: string; worktree: string | null }; onClose(shell: PaneShell | null): void }) => (
-    <section aria-label={`pane ${pane.id}`} data-focused={focused} data-checkout={`${checkout.project}/${checkout.worktree ?? ''}`}>
+  TerminalPane: ({ pane, checkout, focused, onFocus, onClose }: { pane: Pane; focused: boolean; checkout: { project: string; worktree: string | null }; onFocus(): void; onClose(shell: PaneShell | null): void }) => (
+    <section aria-label={`pane ${pane.id}`} onMouseDown={onFocus} data-focused={focused} data-checkout={`${checkout.project}/${checkout.worktree ?? ''}`}>
       <button type="button" onClick={() => onClose(shellOf(pane))}>{`Close ${pane.id}`}</button>
     </section>
   ),
@@ -68,6 +68,7 @@ function host(o: HostOpts = {}) {
     }
     if (url.startsWith('api/layouts/') && method === 'GET') return json(200, { tree: o.layouts?.[url] ?? null });
     if (url === 'api/sessions' && method === 'GET') return json(200, { sessions: o.listed ?? [] });
+    if (url === 'cct.py') return new Response("DEFAULT_ENDPOINT = 'http://127.0.0.1:8787'\n");
     if (url === 'api/sessions' && method === 'POST') return json(201, { id: o.create ? await o.create() : NEW });
     if (url.startsWith('api/checkouts/') && method === 'DELETE' && o.checkoutStatus) return json(o.checkoutStatus, { code: 'HOST_UNREACHABLE', error: 'code-conductor is unreachable' });
     if (url.startsWith('api/sessions/') && method === 'DELETE' && o.deleteStatus) return json(o.deleteStatus, { code: 'HOST_UNREACHABLE', error: 'code-conductor is unreachable' });
@@ -1100,4 +1101,26 @@ test.each([
   expect(screen.getByRole('tab', { name: 'alpha' })).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: close }));
   expect(await screen.findByRole('dialog')).toBeTruthy();
+});
+
+const useCct = () => fireEvent.click(screen.getByRole('button', { name: 'Use these shells from your own terminal' }));
+const setURL = (url: string) => (window as unknown as { happyDOM: { setURL(u: string): void } }).happyDOM.setURL(url);
+
+test('the cct button opens its dialog with no tab open', async () => {
+  setURL('http://127.0.0.1:8787/plugins/code-terminal/');
+  host();
+  render(<App />);
+  await screen.findByRole('button', { name: 'Open a checkout' });
+  useCct();
+  expect(await screen.findByRole('button', { name: 'Copy ./cct ls' })).toBeTruthy();
+});
+
+// Invariant: the attach command offered names the shell of the pane that has the focus.
+test('the attach command names the focused pane\'s shell', async () => {
+  setURL('http://127.0.0.1:8787/plugins/code-terminal/?project=alpha');
+  host({ layouts: { 'api/layouts/alpha': two }, listed: [info(S1, 1), info(S2, 2)] });
+  render(<App />);
+  fireEvent.mouseDown(await screen.findByRole('region', { name: 'pane p2' }));
+  useCct();
+  expect(await screen.findByRole('button', { name: `Copy ./cct attach ${S2}` })).toBeTruthy();
 });

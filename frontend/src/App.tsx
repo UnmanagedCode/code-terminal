@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { AgentNotice } from './agents/AgentNotice';
 import { useAgentShells } from './agents/useAgentShells';
 import * as api from './api';
+import { CctDialog } from './cct/CctDialog';
 import { availabilityNote, checkoutKey, checkoutLabel, checkoutPresence, goneReason, sameCheckout, type Checkout } from './checkout';
 import { ConfirmDialog } from './dialog/ConfirmDialog';
 import { killWarning } from './dialog/killWarning';
@@ -35,6 +36,7 @@ export function App() {
   const [fatal, setFatal] = useState<api.ApiError | null>(null);
   const [notice, setNotice] = useState<ReactNode>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [cctOpen, setCctOpen] = useState(false);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [focused, setFocused] = useState<Record<string, string | null>>({});
   const focusedRef = useRef(focused);
@@ -313,6 +315,7 @@ export function App() {
   const waiting = pending !== null || opening;
   const agentsHere = active ? agentShells.hiddenIn(active) : { running: [], ended: [] };
   const agentsHereCount = agentsHere.running.length + agentsHere.ended.length;
+  const focusedShell = (activeKey && panes(tree ?? null).find((p) => p.id === focused[activeKey])?.sessionId) || null;
 
   return (
     <div className="app">
@@ -320,7 +323,7 @@ export function App() {
         goneReason={(c) => goneReason(checkoutPresence(projects, c))}
         agentShells={(c) => { const { running, ended } = agentShells.hiddenIn(c); return { running: running.length, ended: ended.length }; }}
         onShowAgentShells={(i) => showAgentShellsOf(tabs.open[i])}
-        onActivate={userActivate} onClose={closeTab} onCloseOthers={closeOthers} onOpenPicker={openPicker} />
+        onActivate={userActivate} onClose={closeTab} onCloseOthers={closeOthers} onOpenPicker={openPicker} onOpenCct={() => setCctOpen(true)} />
       <main className="workspace">
         {notice && (
           <div className="alert" role="alert">
@@ -397,6 +400,7 @@ export function App() {
       </main>
       <CheckoutPicker open={pickerOpen} projects={projects} error={projectsError} sessions={sessions}
         onRetry={() => void loadProjects(false)} onOpen={(c) => { cancelOpening(); void pick(c); }} onClose={() => setPickerOpen(false)} />
+      <CctDialog open={cctOpen} active={active} focusedShell={focusedShell} projects={projects} onClose={() => setCctOpen(false)} />
       {confirm && (
         <ConfirmDialog
           title={confirm.title}

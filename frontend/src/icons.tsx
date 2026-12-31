@@ -22,6 +22,9 @@ export const ChevronRightIcon = () => (
 export const ChevronDownIcon = () => (
   <svg {...base}><path d="M3.5 6L8 10.5 12.5 6" /></svg>
 );
+export const TerminalIcon = () => (
+  <svg {...base}><rect x="1.5" y="2.5" width="13" height="11" rx="1.5" /><path d="M4.5 6l2 2-2 2M8 10.5h3.5" /></svg>
+);
 export const LockIcon = () => (
   <svg {...base}><rect x="3" y="7" width="10" height="6.5" rx="1.5" /><path d="M5.5 7V5a2.5 2.5 0 015 0v2" /></svg>
 );

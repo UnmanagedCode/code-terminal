@@ -4,7 +4,7 @@
 
 ## Layout of the page
 
-- **Tab bar** — one tab per open checkout, over the whole width. **+** (`Open checkout`) opens the picker.
+- **Tab bar** — one tab per open checkout, over the whole width. **+** (`Open checkout`) opens the picker. At the far end, the terminal icon (`Use these shells from your own terminal`) opens the [`cct` dialog](#the-cct-dialog).
 - **Workspace** — the active tab's split layout. Width capped by cc's session width (`--cc-session-width`).
 
 ## Tabs
@@ -158,6 +158,27 @@ curl -fsSo cct http://127.0.0.1:8787/plugins/code-terminal/cct.py && chmod +x cc
 
 - Wrong usage gives 2, as does `attach` or `open` without a terminal.
 - `Host names this backend's own port`: the endpoint's port happens to be the one the plugin backend listens on. Choose another local port for the tunnel.
+
+### The `cct` dialog
+
+The tab bar's terminal icon explains `cct` and offers its download and commands. It works with no tab open.
+
+- **The check:** each opening, and **Check again**, asks whether `cct` can use the address the page was reached at, by sending requests [without the browser's cookies or login](protocol.md#command-line-client). Nothing is asked while the dialog is closed.
+- **Commands** are shown only for an address that works, each with a **Copy** button:
+  - fetch with `curl`, or **Download cct.py** and make it runnable with `cat`;
+  - `./cct ls`, `./cct attach <id>` and `./cct open <project>` with a real running shell (the focused pane's, else one of the active checkout, else any) and a real checkout (the active one, else the first that can open a shell). Without one, a sentence replaces the command;
+  - `--endpoint` on every `cct` command unless the address is the served client's `DEFAULT_ENDPOINT`, and `export CCT_ENDPOINT=…`;
+  - under **From another machine**, for a loopback address, an `ssh -N -L` command once you have typed what follows `ssh`.
+- **Why there may be no commands:**
+
+| The dialog says | Because |
+|---|---|
+| it works with http addresses only | the page is not on `http:` |
+| the address asks for a login | a request without the login was refused or redirected (a share with its login on) |
+| it runs inside another one | the address has `/plugins/` in it, which `cct` refuses |
+| could not check | any other answer, or none within `CHECK_TIMEOUT_MS` (`frontend/src/cct/check.ts`); **Check again** repeats it |
+
+A plain-http share with its login switched off works, so its commands are shown.
 
 ## Links
 
