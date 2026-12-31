@@ -1,3 +1,4 @@
+import { StrictMode } from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import cct from '../../../client/cct.py?raw';
@@ -180,7 +181,7 @@ test('Check again repeats the check', async () => {
 });
 
 // Invariant: a verdict belongs to the opening that asked for it.
-test('a verdict that arrives after close changes nothing, also in the next opening', async () => {
+test('a verdict asked for by an earlier opening does not show in the next', async () => {
   const waiting: ((r: Response) => void)[] = [];
   host({ sessions: () => new Promise<Response>((r) => { waiting.push(r); }) });
   const view = await open();
@@ -224,4 +225,36 @@ test.each<[string, () => Response]>([
   await act(async () => { answer(second()); await new Promise((r) => setTimeout(r, 0)); });
   expect(checking()).toBeNull();
   inDialog();
+});
+
+// Requests that stay unanswered until aborted, as `fetch`'s do; their signals.
+function unanswered() {
+  const signals: AbortSignal[] = [];
+  vi.stubGlobal('fetch', vi.fn((_url: string, init: RequestInit) => new Promise<Response>((_answer, reject) => {
+    const signal = init.signal!;
+    signals.push(signal);
+    if (signal.aborted) reject(signal.reason);
+    else signal.addEventListener('abort', () => reject(signal.reason));
+  })));
+  return signals;
+}
+
+// Invariant: closing the dialog aborts the requests of its pending check.
+test('closing aborts the check', async () => {
+  const signals = unanswered();
+  const view = await open();
+  expect(signals.map((s) => s.aborted)).toEqual([false, false]);
+  view.rerender(dialog({ open: false }));
+  expect(signals.map((s) => s.aborted)).toEqual([true, true]);
+});
+
+// Invariant: an aborted check's outcome never shows. `StrictMode`, as in main.tsx, supersedes the
+// first check of an opening by a second in development builds.
+test('a superseded check does not replace "Checking…"', async () => {
+  const signals = unanswered();
+  render(<StrictMode>{dialog()}</StrictMode>);
+  await settle();
+  expect(signals.map((s) => s.aborted)).toEqual([true, true, false, false]);
+  expect(checking()).not.toBeNull();
+  expect(screen.queryByRole('button', { name: 'Check again' })).toBeNull();
 });
