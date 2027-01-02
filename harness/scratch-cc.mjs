@@ -16,8 +16,9 @@ import { fileURLToPath } from 'node:url';
 // The cc commit whose `GET /api/terminal` and plugin manifest rules (`menuItems`, typed `mcp` tools) this plugin is
 // built against; it must also pass `CONDUCTOR_PLUGIN_DATA_DIR` to the plugin backend, and its `send_prompt` take
 // `plugin`, without which no observer gets a message; and its terminal helper must pass input on while its
-// output is not read, without which no key reaches a paused program.
-export const CC_COMMIT = 'ad462b46';
+// output is not read, without which no key reaches a paused program; and its `POST /api/instances` must accept `act`
+// as a session `mode`, without which every session start is refused.
+export const CC_COMMIT = 'a0576bcd';
 export const PLUGIN_ID = 'code-terminal';
 const BOOT_TIMEOUT_MS = 240_000;
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
