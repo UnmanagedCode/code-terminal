@@ -37,7 +37,7 @@ const opts = { skip: SKIP, timeout: 300_000 };
 
 // A session of its own for each test, so each sees only its own messages.
 async function observer() {
-  const row = await startSession(scratch, { project: 'alpha', mode: 'bypassPermissions' });
+  const row = await startSession(scratch, { project: 'alpha', mode: 'act' });
   const rowNow = async () => (await scratch.api('GET', '/api/instances')).find((r) => r.id === row.id);
   const messages = async () => (await scratch.api('GET', `/api/instances/${row.id}/events?limit=500`)).events
     .filter((e) => typeof e.text === 'string' && e.text.includes(HEADER)).map((e) => e.text);

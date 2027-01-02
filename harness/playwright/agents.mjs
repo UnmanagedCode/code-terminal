@@ -6,7 +6,7 @@ import { until } from './lib.mjs';
 
 // A session that may open and type (cc starts one in plan mode unless told otherwise).
 export async function startAgent(scratch, project, worktree) {
-  const { sessionId } = await startSession(scratch, { mode: 'bypassPermissions', project, ...(worktree ? { worktree } : {}) });
+  const { sessionId } = await startSession(scratch, { mode: 'act', project, ...(worktree ? { worktree } : {}) });
   const use = (tool, args) => useTool(scratch, sessionId, tool, args);
   return {
     sessionId,

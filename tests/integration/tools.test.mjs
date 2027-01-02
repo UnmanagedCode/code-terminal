@@ -17,7 +17,7 @@ before(async () => {
   worktree = await createWorktree(scratch, 'alpha', 'feature');
   remotePath = await addProviderProject(scratch, { system: 'ref', name: 'remote1' });
   // cc starts a session in plan mode unless told otherwise.
-  const start = async (name, body) => { session[name] = (await startSession(scratch, { mode: 'bypassPermissions', ...body })).sessionId; };
+  const start = async (name, body) => { session[name] = (await startSession(scratch, { mode: 'act', ...body })).sessionId; };
   await start('main', { project: 'alpha' });
   await start('feature', { project: 'alpha', worktree: worktree.name });
   await start('planner', { project: 'alpha', mode: 'plan' });
